@@ -1,5 +1,8 @@
 # Kế hoạch triển khai chi tiết
 
+> ⚠️ **ĐÃ THAY THẾ**: kế hoạch triển khai hiện hành là `product-web-app.md` (web sản phẩm: đăng nhập + tự upload PDF).
+> File này giữ lại làm **tham chiếu học thuật** (corpus, rubric gán nhãn, khung báo cáo, lịch sử đồ án).
+
 **Đề tài:** Trợ lý đọc hiểu tài liệu học thuật tiếng Anh cho sinh viên — Nhóm 15
 
 ## Giả định và nguyên tắc bóc tách
@@ -102,7 +105,7 @@ _Tổng ước lượng WP (không tính việc dự phòng): **3,75 ngày công
 | T1.3 | Phát hiện bố cục nhiều cột, đánh dấu tài liệu ngoài phạm vi | Module phát hiện cột | 1 | TV2 | T1.2 |
 | T1.4 | Tách đoạn (paragraph segmentation) và xuất danh sách đoạn | Module tách đoạn | 1 | TV2 | T1.2 |
 | T1.5 | Tách câu bằng spaCy + mapping câu→offset ký tự trong đoạn | Danh sách câu + offset | 0,5 | TV2 | T1.4 |
-| T1.6 | Kiểm tra thủ công chất lượng tách đoạn/câu trên 1 tài liệu, ghi danh sách lỗi | Biên bản lỗi tách đoạn | 0,5 | TV2 | T1.5 |
+| T1.6 | Kiểm tra thủ công chất lượng tách đoạn/câu trên 1 tài liệu, ghi danh sách lỗi | Biên bản lỗi tách đoạn | 0,5 | TV1 | T1.5 |
 | T1.7 | Sửa lỗi tách đoạn theo danh sách, chạy lại toàn bộ corpus | Module đã sửa + corpus | 1 | TV2 | T1.6 |
 | T1.8 | Nạp kết quả vào PostgreSQL + API trả tài liệu đã tách đoạn | API đọc tài liệu | 1 | TV1, TV2 (làm chung) | T0.4,T1.7 |
 | T1.9 | Kiểm thử thủ công trên cả 8 tài liệu, chốt corpus | Xác nhận corpus | 0,5 | TV2 | T1.8 |
@@ -185,8 +188,8 @@ _Tổng ước lượng WP (không tính việc dự phòng): **13,5 ngày công
 | T5.4 | Cache theo đoạn + sinh theo lô | Module cache | 1 | TV4 | T5.3 |
 | T5.5 | Module kiểm tra trích dẫn (chuẩn hóa khoảng trắng/dấu/unicode/gạch nối + similarity threshold) | Module kiểm tra trích dẫn | 1 | TV4 | T5.3 |
 | T5.6 | Kiểm tra “nội dung chính phải có trong câu nguồn” + xử lý không hợp lệ (sinh lại 1 lần, ẩn, log) | Quy tắc kiểm chứng | 1 | TV4 | T5.5 |
-| T5.7 | Fallback tóm tắt sumy/TextRank trên CPU | Module tóm tắt CPU | 0,5 | TV1 | T5.4 |
-| T5.8 | Fallback sinh câu hỏi điền khuyết (spaCy + AWL), đáp án lấy từ câu nguồn | Module sinh câu hỏi CPU | 1 | TV1 | T5.6 |
+| T5.7 | Fallback tóm tắt sumy/TextRank trên CPU | Module tóm tắt CPU | 0,5 | TV2 | T5.4 |
+| T5.8 | Fallback sinh câu hỏi điền khuyết (spaCy + AWL), đáp án lấy từ câu nguồn | Module sinh câu hỏi CPU | 1 | TV2 | T5.6 |
 | T5.9 | Fallback giải thích thuật ngữ bằng từ điển khi offline | Module giải thích offline | 0,5 | TV1 | T5.6 |
 | T5.10 | Sinh trước toàn bộ thuật ngữ khó của corpus + lưu | Kho giải thích trước | 0,5 | TV4 | T5.4,T2.2 |
 | T5.11 | Unit test kiểm tra trích dẫn (đúng/sai) và fallback offline | Bộ unit test sinh nội dung | 1 | TV2, TV4 (làm chung) | T5.7,T5.8,T5.9 |
@@ -273,7 +276,7 @@ _Tổng ước lượng WP (không tính việc dự phòng): **5,5 ngày công*
 | T10.5 | Tính precision/recall/F1 trên test + bootstrap CI (cần chạy bộ chấm điểm trên tập test) | Bảng chỉ số phân loại | 1 | TV2 | T3.8,T2.6 |
 | T10.6 | Tính precision popup + số đoạn popup | Bảng precision phát hiện | 0,5 | TV3 | T4.8,T10.3 |
 | T10.7 | Chấm độ chính xác nội dung sinh (2 người, 3 mức) + kappa | Bảng chấm nội dung | 1 | TV2, TV4 (×2 người, độc lập) | T5.11 |
-| T10.8 | Tính ROUGE giữa 2 phương án tóm tắt trên tập tham chiếu | Bảng ROUGE | 0,5 | TV1 | T9.3 |
+| T10.8 | Tính ROUGE giữa 2 phương án tóm tắt trên tập tham chiếu | Bảng ROUGE | 0,5 | TV4 | T9.3 |
 | T10.9 | Phân tích adaptive vs non-adaptive theo cặp + Wilcoxon | Bảng so sánh cặp | 1 | TV3 | T10.4 |
 | T10.10 | Phân tích cá nhân hóa (so sánh phiên 1 vs 2) | Bảng cá nhân hóa | 0,5 | TV3 | T10.4 |
 | T10.11 | Tổng hợp bảng/hình kết quả | Bộ bảng/hình kết quả | 1 | TV4 | T10.5,T10.6,T10.7,T10.8,T10.9,T10.10 |
@@ -324,14 +327,14 @@ _Tổng ước lượng WP (không tính việc dự phòng): **6,5 ngày công*
 
 | Thành viên | Vai trò chính | Ngày công ước lượng |
 |---|---|---:|
-| TV1 | Giao diện, log, DB, kiểm thử | 22,25 |
-| TV2 | Độ khó, gán nhãn, chỉ số | 21,75 |
+| TV1 | Giao diện, log, DB, kiểm thử | 20,75 |
+| TV2 | Độ khó, gán nhãn, chỉ số, fallback NLP | 22,75 |
 | TV3 | Hành vi, thích ứng, cá nhân hóa | 22,5 |
-| TV4 | Sinh nội dung, dashboard, usability | 21,75 |
+| TV4 | Sinh nội dung, đánh giá, usability | 22,25 |
 
 > Đây là **person-days** thực tế cho từng người (đã tính đủ cho cả hai người ở các việc ×2), tổng **88,25**. Với 4 người × 6 tuần (30 ngày/người = **120 person-days**), tải trung bình ≈ **22,1 ngày công/người** ≈ **22,1 giờ/tuần** ở 6 giờ/ngày — dùng ~74% quỹ công, còn ~32 ngày đệm.
 >
-> **Đã cân bằng tải** (không còn chênh lớn): chuyển T5.7, T5.8 (từ TV2) và T5.9, T7.1, T10.8 (từ TV4) sang TV1. Kết quả: TV1 22,25 · TV2 21,75 · TV3 22,5 · TV4 21,75 — lệch tối đa 0,75 ngày.
+> **Chia lại theo chuyên môn** (thay bản cân bằng cơ học cũ): T5.7–T5.8 (fallback tóm tắt/câu hỏi, cần NLP) trả về TV2; T10.8 (ROUGE, thuộc khối đánh giá) trả về TV4; T1.6 (QA tách đoạn, thuộc khối kiểm thử) chuyển sang TV1; T5.9 (giải thích offline bằng từ điển) và T7.1–T7.3 (API/UI dashboard) giữ ở TV1. Kết quả: TV1 20,75 · TV2 22,75 · TV3 22,5 · TV4 22,25 — lệch tối đa 2,0 ngày, đổi lại mỗi người làm đúng chuyên môn (không còn đẩy NLP/thống kê sang người làm UI).
 
 ## Đường găng (critical path)
 
@@ -358,7 +361,7 @@ Sau WP1 có **hai nhánh chạy song song**, hội tụ ở WP8/WP9:
 1. **Không cắt phạm vi** — giữ nguyên toàn bộ WP0–WP11 (88,25 person-days). Bỏ phương án dự phòng cắt T9.4/T10.8 ở bản 5 tuần.
 2. Tải/tuần giảm từ ~26,5h xuống ~**22,1h/người**; mỗi tuần chỉ ~3–4 ngày công/người.
 3. **Tách WP8 (kiểm thử) và WP10 (chạy đánh giá) khỏi tuần cuối:** kiểm thử + pilot + phần lớn buổi usability ở tuần 5; phân tích + báo cáo + demo ở tuần 6. Báo cáo không còn phải chạy song song với việc tuyển/chạy phiên.
-4. Giữ các điều chỉnh đã áp: cân bằng tải (~3,5 ngày từ TV4/TV2 → TV1), front-load WP1, vá phụ thuộc T5.3/T5.10.
+4. Chia lại theo chuyên môn (không dồn NLP/thống kê sang TV1), front-load WP1, vá phụ thuộc T5.3/T5.10; TV2 nhận lại fallback NLP, TV4 nhận ROUGE, TV1 nhận QA tách đoạn.
 
 **Rủi ro còn lại**
 - Đường găng vẫn tuần tự (mỗi WP một người dẫn dắt): nếu TV2 trượt WP1–WP3 hoặc TV4 trượt WP5 thì dây chuyền trễ. 6 tuần hấp thụ được **một** lần trượt, không hấp thụ được 2–3 lần liên tiếp.
@@ -370,20 +373,21 @@ Sau WP1 có **hai nhánh chạy song song**, hội tụ ở WP8/WP9:
 | Tuần | TV1 | TV2 | TV3 | TV4 | Mốc bàn giao |
 |---|---|---|---|---|---|
 | 1 | T0.1–T0.6 (WP0) | T1.1–T1.4 | T9.2 + T4.1 | T0.7 + T5.1 | Repo + DB + CI chạy; 4 tài liệu trích thử; prompt v1; bộ công cụ usability |
-| 2 | T1.8 + T4.2 + T4.3 | T1.5–T1.9 + T2.1–T2.2 | T4.4–T4.5 | T5.2–T5.4 + T6.1 | 8 tài liệu vào DB; log + API sự kiện; pipeline sinh + khung fallback |
-| 3 | T4.10–T4.11 + T5.7–T5.9 | T2.3–T2.6 + T3.1–T3.2 | T4.6–T4.9 + T3.2 | T5.5–T5.6 + T5.10 + T4.14 | Ngưỡng chốt; rubric pilot; scoring + popup/hỗ trợ; kiểm tra trích dẫn; fallback offline |
-| 4 | T4.15 + T6.2 + T7.1 | T3.3–T3.6 + T3.8 + T5.11 | T3.3–T3.4 + T3.6 + T4.12–T4.13 | T6.3–T6.6 + T9.1 + T7.4 | Thích ứng end-to-end; quiz; API dashboard; chốt nhãn train/test; bộ câu hỏi cố định |
-| 5 | T7.2–T7.4 + T8.1–T8.3 + T9.5 + T11.1 | T9.3–T9.4 + T11.3 | T10.1 pilot + T10.2 (buổi) + T10.4 | T9.6 + T10.2 + T10.3 + T11.2 | Sản phẩm ổn định; pilot xong; tuyển đủ người; dữ liệu phiên; bắt đầu soạn báo cáo |
-| 6 | T8.4–T8.5 + T10.8 + T11.5–T11.9 | T10.5 + T10.7 | T10.6 + T10.9–T10.10 + T11.4 | T10.11 + T11.6 | Phân tích xong; bảng/hình; báo cáo đầy đủ; slide + demo; tag release |
+| 2 | T1.6 + T1.8 + T4.2 + T4.3 | T1.5, T1.7–T1.9 + T2.1–T2.2 | T4.4–T4.5 | T5.2–T5.4 + T6.1 | 8 tài liệu vào DB; log + API sự kiện; pipeline sinh + khung fallback |
+| 3 | T4.10–T4.11 + T5.9 | T2.3–T2.6 + T3.1–T3.2 + T5.7 | T4.6–T4.9 + T3.2 | T5.5–T5.6 + T5.10 + T4.14 | Ngưỡng chốt; rubric pilot; scoring + popup/hỗ trợ; kiểm tra trích dẫn; fallback offline |
+| 4 | T4.15 + T6.2 + T7.1 | T3.3–T3.6 + T3.8 | T3.3–T3.4 + T3.6 + T4.12–T4.13 | T6.3–T6.6 + T9.1 + T7.4 | Thích ứng end-to-end; quiz; API dashboard; chốt nhãn train/test; bộ câu hỏi cố định |
+| 5 | T7.2–T7.4 + T8.1–T8.3 + T9.5 + T11.1 | T5.8 + T5.11 + T9.3–T9.4 + T11.3 | T10.1 pilot + T10.2 (buổi) + T10.4 | T9.6 + T10.2 + T10.3 + T11.2 | Sản phẩm ổn định; pilot xong; tuyển đủ người; dữ liệu phiên; bắt đầu soạn báo cáo |
+| 6 | T8.4–T8.5 + T11.5–T11.9 | T10.5 + T10.7 | T10.6 + T10.9–T10.10 + T11.4 | T10.8 + T10.11 + T11.6 | Phân tích xong; bảng/hình; báo cáo đầy đủ; slide + demo; tag release |
 
-> **Tuần 5 là cao điểm** (chạy usability + bắt đầu viết báo cáo): TV1/TV3/TV4 ~5–5,75 ngày công. Nếu trễ, cắt 1 buổi usability hoặc hoãn T10.8 sang tuần 6; các mục báo cáo không cần kết quả (T11.1–T11.3) đã bắt đầu từ tuần 5 nên tuần 6 không bị dồn.
+> **Tuần 5 là cao điểm** (chạy usability + bắt đầu viết báo cáo): TV3/TV4 ~5–5,75 ngày công, TV1 ~5. Nếu trễ, cắt 1 buổi usability (T10.2) hoặc hoãn T11.2 sang tuần 6; các mục báo cáo không cần kết quả (T11.1–T11.3) đã bắt đầu từ tuần 5 nên tuần 6 không bị dồn.
 
 ## Trạng thái triển khai
 
 | WP | Trạng thái | Ghi chú |
 |---|---|---|
 | WP0 — Khởi tạo & hạ tầng | ✅ Xong | T0.1–T0.7 đã hoàn thành và kiểm chứng |
-| WP1–WP11 | ⬜ Chưa | chờ bắt đầu (WP1 chưa xử lý tài liệu theo yêu cầu) |
+| Bootstrap hợp đồng (B0.1–B0.4, B0.8) | 🟡 Đang làm | B0.1 ✅ schema v2 (`0002_content_and_constraints`) + `docs/DATA_CONTRACT.md`; còn B0.2–B0.4, B0.8 |
+| WP1–WP11 | ⬜ Chưa | chờ chốt hợp đồng (WP1 chưa xử lý tài liệu theo yêu cầu) |
 
 **WP0 đã làm:**
 - **T0.1:** monorepo `frontend/`, `backend/`, `docs/`, `data/`; README, `.gitignore`, `.editorconfig`; `git init`.
@@ -394,4 +398,4 @@ Sau WP1 có **hai nhánh chạy song song**, hội tụ ở WP8/WP9:
 - **T0.6:** `docs/CONTRIBUTING.md`, `docs/ASSIGNMENT.md`, `.github/pull_request_template.md`.
 - **T0.7:** `docs/REPORT_OUTLINE.md`, `docs/EXPERIMENT_LOG_TEMPLATE.md`.
 
-**Đã kiểm chứng:** backend `pytest` 3/3 pass; `ruff` + `black --check` pass; frontend `eslint` + `tsc` + `vite build` pass; `docker compose config` OK. **Chưa chạy được `alembic upgrade head` live vì Docker daemon tắt** — cần mở Docker Desktop rồi chạy lại.
+**Đã kiểm chứng:** backend `pytest` 5/5 pass; `ruff` + `black --check` pass; frontend `eslint` + `tsc` + `vite build` pass; `docker compose config` OK; `alembic upgrade head --sql` render đủ 0001+0002. **Chưa chạy được `alembic upgrade head` live vì Docker daemon tắt** — cần mở Docker Desktop rồi chạy lại.

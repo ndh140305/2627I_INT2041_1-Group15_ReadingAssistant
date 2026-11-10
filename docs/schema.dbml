@@ -1,0 +1,307 @@
+// DBML cho dbdiagram.io — TARGET schema v3 (Reading Assistant, Nhóm 15)
+// Trạng thái: thiết kế đích — CHƯA implement (repo đang ở baseline v1 sau revert).
+// Nguồn: plan §4 + docs/DATA_CONTRACT.md + docs/CONTRACTS/.
+//
+// Lưu ý: DBML KHÔNG biểu diễn được CHECK constraint và partial index.
+// Các ràng buộc đó được ghi ở note và thực thi thật trong docs/schema.sql / models.py.
+
+Enum difficulty_level {
+  easy
+  medium
+  hard
+}
+
+Enum event_type {
+  scroll
+  visibility
+  focus
+  blur
+  tab_visible
+  tab_hidden
+  selection
+  repeat_read
+  font_resize
+  zoom
+  dwell
+  abandon
+}
+
+Enum content_type {
+  summary
+  explanation
+  quiz
+  term
+}
+
+Enum feedback_type {
+  helpful
+  not_helpful
+  skipped
+}
+
+Enum question_type {
+  fill_blank
+  true_false
+  matching
+}
+
+Enum user_role {
+  learner
+  admin
+}
+
+Enum document_visibility {
+  private
+  public
+}
+
+Enum document_status {
+  pending
+  processing
+  ready
+  failed
+}
+
+Enum job_status {
+  queued
+  processing
+  ready
+  failed
+}
+
+Table users {
+  id uuid [pk]
+  email varchar(320) [not null, note: 'UNIQUE — app chuẩn hoá lowercase']
+  password_hash varchar(255) [not null, note: 'argon2']
+  display_name varchar(120)
+  role user_role [not null, default: 'learner']
+  is_active boolean [not null, default: true]
+  reading_speed_wpm float
+  threshold integer [not null, default: 4, note: 'CHECK threshold BETWEEN 3 AND 8']
+  ai_generation_count integer [not null, default: 0]
+  ai_generation_reset_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    email [unique, name: 'ix_users_email']
+  }
+
+  Note: 'UNIQUE(email) là unique index tên ix_users_email (không tạo thêm index trùng).'
+}
+
+Table refresh_tokens {
+  id uuid [pk]
+  user_id uuid [not null]
+  token_hash varchar(64) [not null, note: 'UNIQUE — sha256 của refresh token']
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    user_id [name: 'ix_refresh_tokens_user_id']
+    token_hash [unique, name: 'ix_refresh_tokens_token_hash']
+  }
+}
+
+Table documents {
+  id uuid [pk]
+  owner_id uuid [note: 'NULL = corpus công khai']
+  title varchar(500) [not null]
+  original_filename varchar(255)
+  storage_path varchar(500)
+  size_bytes integer
+  source varchar(500) [note: 'legacy v2']
+  license varchar(200) [note: 'legacy v2']
+  sha256 varchar(64) [note: 'legacy v2']
+  file_path varchar(500) [note: 'legacy v2 — dùng storage_path']
+  num_pages integer
+  is_single_column boolean [not null, default: true, note: 'legacy v2']
+  split varchar(10) [note: 'CHECK split IN (train, test) — dùng cho eval']
+  visibility document_visibility [not null, default: 'private']
+  status document_status [not null, default: 'pending']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    owner_id [name: 'ix_documents_owner_id']
+    (owner_id, status) [name: 'ix_documents_owner_status']
+  }
+
+  Note: 'owner_id ON DELETE SET NULL — xoá user thì tài liệu thành corpus công khai.'
+}
+
+Table ingest_jobs {
+  id uuid [pk]
+  document_id uuid [not null]
+  user_id uuid [not null]
+  status job_status [not null, default: 'queued']
+  stage varchar(50)
+  progress integer [not null, default: 0, note: 'CHECK progress 0..100']
+  error text
+  attempts integer [not null, default: 0]
+  started_at timestamptz
+  finished_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    document_id [name: 'ix_ingest_jobs_document_id']
+    user_id [name: 'ix_ingest_jobs_user_id']
+    status [name: 'ix_ingest_jobs_status']
+  }
+}
+
+Table paragraphs {
+  id uuid [pk]
+  document_id uuid [not null]
+  ordinal integer [not null]
+  page_no integer [not null, default: 1, note: 'đồng bộ trang PDF gốc']
+  text text [not null]
+  char_start integer [note: 'CHECK char_start <= char_end']
+  char_end integer [note: 'CHECK char_start <= char_end']
+  bbox jsonb [note: 'toạ độ trên trang PDF']
+  intrinsic_score float [note: 'CHECK intrinsic_score BETWEEN 0 AND 1']
+  intrinsic_level difficulty_level [note: 'điểm máy; KHÔNG phải nhãn người']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (document_id, ordinal) [unique, name: 'uq_paragraph_doc_ordinal']
+    document_id [name: 'ix_paragraphs_document_id']
+    page_no [name: 'ix_paragraphs_page_no']
+  }
+}
+
+Table sentences {
+  id uuid [pk]
+  paragraph_id uuid [not null]
+  ordinal integer [not null]
+  text text [not null]
+  char_start integer [not null, note: 'CHECK char_start <= char_end']
+  char_end integer [not null, note: 'CHECK char_start <= char_end']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (paragraph_id, ordinal) [unique, name: 'uq_sentence_para_ordinal']
+    paragraph_id [name: 'ix_sentences_paragraph_id']
+  }
+}
+
+Table sessions {
+  id uuid [pk]
+  user_id uuid [not null]
+  document_id uuid [not null]
+  session_no integer [not null, default: 1]
+  adaptive_enabled boolean [not null, default: true, note: 'cờ đối chứng adaptive vs non-adaptive']
+  initial_threshold integer [not null, default: 4, note: 'CHECK initial_threshold BETWEEN 3 AND 8']
+  started_at timestamptz [not null, default: `now()`]
+  ended_at timestamptz
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    user_id [name: 'ix_sessions_user_id']
+    document_id [name: 'ix_sessions_document_id']
+  }
+}
+
+Table events {
+  id uuid [pk]
+  session_id uuid [not null]
+  paragraph_id uuid
+  event_type event_type [not null]
+  value jsonb [note: 'payload theo docs/CONTRACTS/events.md']
+  occurred_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    session_id [name: 'ix_events_session_id']
+    paragraph_id [name: 'ix_events_paragraph_id']
+    (session_id, occurred_at) [name: 'ix_events_session_time']
+    (session_id, event_type) [name: 'ix_events_session_type']
+  }
+}
+
+Table contents {
+  id uuid [pk]
+  paragraph_id uuid [not null]
+  type content_type [not null]
+  target varchar(200) [note: 'lemma khi type = term']
+  question_type question_type [note: 'chỉ khi type = quiz']
+  content text [not null]
+  citations jsonb [not null, default: `'[]'`]
+  options jsonb
+  answer text
+  source_sentence text [note: 'nguyên văn câu nguồn của quiz']
+  model varchar(100)
+  prompt_version varchar(50)
+  is_valid boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    paragraph_id [name: 'ix_contents_paragraph_id']
+    (paragraph_id, type) [name: 'uq_contents_para_type', note: 'PARTIAL UNIQUE ... WHERE type IN (summary, explanation) — DBML không hỗ trợ partial']
+    (paragraph_id, type, target) [name: 'uq_contents_term', note: 'PARTIAL UNIQUE ... WHERE type = term — DBML không hỗ trợ partial']
+  }
+
+  Note: '2 unique index trên là PARTIAL, chỉ tồn tại trong schema.sql/models.py. Không dùng [unique] ở DBML để tránh sinh SQL sai.'
+}
+
+Table suggestions {
+  id uuid [pk]
+  session_id uuid [not null]
+  content_id uuid [not null]
+  feedback feedback_type
+  shown_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    session_id [name: 'ix_suggestions_session_id']
+    content_id [name: 'ix_suggestions_content_id']
+    (session_id, content_id) [unique, name: 'uq_suggestions_session_content']
+  }
+}
+
+Table quizzes {
+  id uuid [pk]
+  session_id uuid [not null]
+  content_id uuid [not null]
+  round_no integer [not null, note: 'CHECK round_no IN (1, 2)']
+  selected_answer text
+  is_correct boolean
+  answered_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    session_id [name: 'ix_quizzes_session_id']
+    content_id [name: 'ix_quizzes_content_id']
+    (session_id, content_id, round_no) [unique, name: 'uq_quizzes_session_content_round']
+  }
+}
+
+Table logs {
+  id integer [pk, increment]
+  session_id uuid
+  level varchar(20) [not null, default: 'info']
+  message text [not null]
+  meta jsonb
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    session_id [name: 'ix_logs_session_id']
+  }
+}
+
+// ── Quan hệ + hành vi xoá (ON DELETE) ─────────────────────────────
+Ref: refresh_tokens.user_id > users.id [delete: cascade]
+Ref: documents.owner_id > users.id [delete: set null]
+Ref: ingest_jobs.document_id > documents.id [delete: cascade]
+Ref: ingest_jobs.user_id > users.id [delete: cascade]
+Ref: paragraphs.document_id > documents.id [delete: cascade]
+Ref: sentences.paragraph_id > paragraphs.id [delete: cascade]
+Ref: sessions.user_id > users.id [delete: cascade]
+Ref: sessions.document_id > documents.id [delete: cascade]
+Ref: events.session_id > sessions.id [delete: cascade]
+Ref: events.paragraph_id > paragraphs.id [delete: set null]
+Ref: contents.paragraph_id > paragraphs.id [delete: cascade]
+Ref: suggestions.session_id > sessions.id [delete: cascade]
+Ref: suggestions.content_id > contents.id [delete: cascade]
+Ref: quizzes.session_id > sessions.id [delete: cascade]
+Ref: quizzes.content_id > contents.id [delete: cascade]
+Ref: logs.session_id > sessions.id [delete: set null]
