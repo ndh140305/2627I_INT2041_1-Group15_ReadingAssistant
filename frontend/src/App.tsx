@@ -1,24 +1,29 @@
-import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './auth/AuthProvider'
+import Layout from './pages/Layout'
+import Library from './pages/Library'
+import Login from './pages/Login'
+import Register from './pages/Register'
+import UploadStatus from './pages/UploadStatus'
 
-type Health = { status: string }
+function ProtectedRoute({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth()
+  if (loading) return <p>Đang tải…</p>
+  if (!user) return <Navigate to="/login" replace />
+  return children
+}
 
 export default function App() {
-  const [status, setStatus] = useState('đang kiểm tra...')
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then((response) => response.json())
-      .then((data: Health) => setStatus(data.status))
-      .catch(() => setStatus('backend chưa chạy'))
-  }, [])
-
   return (
-    <main className="app">
-      <h1>Trợ lý đọc hiểu tài liệu học thuật</h1>
-      <p className="subtitle">Nhóm 15 — Tương tác người – máy</p>
-      <p className="status">
-        Backend: <strong>{status}</strong>
-      </p>
-    </main>
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+        <Route path="/library" element={<Library />} />
+        <Route path="/documents/:id/status" element={<UploadStatus />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/library" replace />} />
+    </Routes>
   )
 }

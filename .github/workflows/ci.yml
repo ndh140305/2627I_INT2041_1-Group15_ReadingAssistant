@@ -8,6 +8,20 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: reading_assistant
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d reading_assistant"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     defaults:
       run:
         working-directory: backend
@@ -25,7 +39,11 @@ jobs:
           ruff check .
           black --check .
       - name: Test
-        run: pytest
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/reading_assistant
+        run: |
+          alembic upgrade head
+          pytest
 
   frontend:
     runs-on: ubuntu-latest
@@ -45,3 +63,13 @@ jobs:
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: Start full stack
+        working-directory: ..
+        run: |
+          docker compose up -d db backend frontend
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/api/health && exit 0; sleep 2; done
+          exit 1
+      - name: E2E
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e

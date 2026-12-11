@@ -1,5 +1,5 @@
 // DBML cho dbdiagram.io — TARGET schema v3 (Reading Assistant, Nhóm 15)
-// Trạng thái: thiết kế đích — CHƯA implement (repo đang ở baseline v1 sau revert).
+// Trạng thái: đồng bộ với migration 0002 và app/models.py.
 // Nguồn: plan §4 + docs/DATA_CONTRACT.md + docs/CONTRACTS/.
 //
 // Lưu ý: DBML KHÔNG biểu diễn được CHECK constraint và partial index.

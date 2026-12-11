@@ -18,15 +18,15 @@
 
 | Mã | Việc | DoD (kiểm chứng) | Tuần | Trạng thái |
 |---|---|---|---|---|
-| A1 | Migration `0003`: `users`, `refresh_tokens`, `ingest_jobs`; bỏ `learners`; `sessions.user_id`; documents ownership | `alembic upgrade head` chạy; khớp DATA_CONTRACT v3 | 1 | ⬜ |
-| A2 | Auth API: register/login/refresh(rotate)/logout/me | Test auth xanh; refresh cũ bị thu hồi | 1 | ⬜ |
-| A3 | Ownership dependency + 404 (không 403) | User B đọc tài liệu A → 404; `require_admin` | 1 | ⬜ |
-| A4 | Documents API: upload/list/get/delete/status/paragraphs | Upload PDF tạo job; list chỉ của mình + public | 2 | ⬜ |
-| A5 | Docker db/backend/frontend (nginx) + volume + CI | `docker compose up` chạy full stack; CI xanh | 2 | ⬜ |
-| A6 | UI `AuthProvider` + Login/Register/Library/UploadStatus | Đăng ký → login → upload → theo dõi tiến trình | 2 | ⬜ |
-| A7 | Rate limit: login 5/phút/IP, upload 10/giờ/user | Vượt hạn → 429; có test | 5 | ⬜ |
-| A8 | Audit log bảo mật + không lộ `password_hash`/`token_hash` | Test + log sự kiện auth | 5 | ⬜ |
-| A9 | E2E Playwright toàn luồng | Login → upload → đọc → quiz → dashboard xanh | 5 | ⬜ |
+| A1 | Migration `0002`: `users`, `refresh_tokens`, `ingest_jobs`; bỏ `learners`; `sessions.user_id`; documents ownership | `alembic upgrade head` chạy; khớp DATA_CONTRACT v3 | 1 | ✅ |
+| A2 | Auth API: register/login/refresh(rotate)/logout/me | Test auth xanh; refresh cũ bị thu hồi | 1 | ✅ |
+| A3 | Ownership dependency + 404 (không 403) | User B đọc tài liệu A → 404; `require_admin` | 1 | ✅ |
+| A4 | Documents API: upload/list/get/delete/status/paragraphs | Upload PDF tạo job; list chỉ của mình + public | 2 | ✅ |
+| A5 | Docker db/backend/frontend (nginx) + volume + CI | `docker compose up` chạy full stack; CI xanh | 2 | ✅ |
+| A6 | UI `AuthProvider` + Login/Register/Library/UploadStatus | Đăng ký → login → upload → theo dõi tiến trình | 2 | ✅ |
+| A7 | Rate limit: login 5/phút/IP, upload 10/giờ/user | Vượt hạn → 429; có test | 5 | ✅ |
+| A8 | Audit log bảo mật + không lộ `password_hash`/`token_hash` | Test + log sự kiện auth | 5 | ✅ |
+| A9 | E2E Playwright toàn luồng | Login → upload → đọc → quiz → dashboard xanh | 5 | ⬜ PARTIAL |
 
 ## B — Ingest & dữ liệu (TV2)
 
@@ -75,8 +75,8 @@
 
 ### A — Nền tảng & Auth (TV1)
 
-**A1 — Migration 0003 + schema v3**
-- Baseline hiện **chỉ có `0001_initial_schema`** (khi reset đã xoá `0002`/`0003`). Tạo `alembic/versions/0003_product_auth_upload.py` với `down_revision` trỏ tới head thực tế (`0001_initial_schema`) — hoặc khôi phục `0002_content_and_constraints` trước rồi mới `0003`; cập nhật lại `docs/DATA_CONTRACT.md` cho khớp chuỗi migration thực tế.
+**A1 — Migration 0002 + schema v3**
+- Baseline hiện chỉ có `0001_initial_schema`. Migration đích là `alembic/versions/0002_product_auth_upload.py` với `down_revision = "0001_initial_schema"`.
 - Bảng mới:
   - `users`: `email` UNIQUE lowercase, `password_hash`, `display_name`, `role` enum `learner|admin`, `is_active`, `reading_speed_wpm`, `threshold` CHECK 3–8, `ai_generation_count`, `ai_generation_reset_at`, `created_at`, `updated_at`.
   - `refresh_tokens`: `user_id` FK CASCADE, `token_hash` UNIQUE, `expires_at`, `revoked_at`, `created_at`.

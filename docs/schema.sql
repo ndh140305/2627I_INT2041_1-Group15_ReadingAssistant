@@ -1,4 +1,4 @@
--- Sinh tự động từ backend/app/models.py (schema v3)
+-- Sinh tự động từ backend/app/models.py (schema v3, migration 0002)
 
 CREATE TYPE user_role AS ENUM ('learner', 'admin');
 CREATE TYPE document_visibility AS ENUM ('private', 'public');

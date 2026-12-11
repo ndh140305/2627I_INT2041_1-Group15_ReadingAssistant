@@ -1,7 +1,7 @@
 # Việc chốt hợp đồng — Hướng sản phẩm (Bootstrap v2)
 
 > **Thay thế** bản bootstrap cũ (theo WP1–WP11, schema v2, bảng `learners`).
-> Plan hiện hành: `plan/product-web-app.md`. Schema hiện hành: `docs/DATA_CONTRACT.md` — **v3**, migration `0003_product_auth_upload`.
+> Plan hiện hành: `plan/product-web-app.md`. Schema hiện hành: `docs/DATA_CONTRACT.md` — **v3**, migration `0002_product_auth_upload`.
 > Người điều phối: **TV1 (workstream A)**; mỗi workstream review phần liên quan. Không còn mô hình "một người làm toàn bộ bootstrap".
 
 Cổng kiểm soát: **B0.2–B0.4 xong trước khi C/D code song song.** B0.5–B0.8 xong trước tuần 3.
@@ -10,7 +10,7 @@ Cổng kiểm soát: **B0.2–B0.4 xong trước khi C/D code song song.** B0.5�
 
 | Hợp đồng | Trạng thái | Nguồn chính |
 |---|---|---|
-| Schema DB v3: `users`, `refresh_tokens`, `ingest_jobs`, ownership, `intrinsic_level` | ✅ chốt | `docs/DATA_CONTRACT.md`, `0003` |
+| Schema DB v3: `users`, `refresh_tokens`, `ingest_jobs`, ownership, `intrinsic_level` | ✅ chốt | `docs/DATA_CONTRACT.md`, `0002` |
 | Auth API + refresh cookie | ✅ chốt | plan §5, §8 |
 | Documents API (upload/list/status/paragraphs) | ✅ chốt | plan §5 |
 | Event payload (B0.2) | ✅ chốt — `docs/CONTRACTS/events.md` | mục B0.2 |

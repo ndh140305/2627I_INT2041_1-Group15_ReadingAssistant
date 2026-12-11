@@ -1,6 +1,6 @@
 # DB Contract — Web sản phẩm (schema v3)
 
-> Trạng thái: **đã chốt sau migration `0003_product_auth_upload`**.
+> Trạng thái: **đã chốt sau migration `0002_product_auth_upload`**.
 > Mọi thay đổi schema phải kèm migration mới + cập nhật file này.
 > Sơ đồ: `docs/schema.md` (Mermaid), `docs/schema.dbml` (dbdiagram.io), DDL đầy đủ: `docs/schema.sql`.
 
@@ -79,8 +79,7 @@
 | Revision | Nội dung |
 |---|---|
 | `0001_initial_schema` | 9 bảng ban đầu |
-| `0002_content_and_constraints` | tách `contents`, CHECK, JSONB, index |
-| `0003_product_auth_upload` | `users`, `refresh_tokens`, `ingest_jobs`; bỏ `learners`; `sessions.user_id`; `documents` ownership/storage; `paragraphs.page_no` |
+| `0002_product_auth_upload` | `users`, `refresh_tokens`, `ingest_jobs`; bỏ `learners`; `sessions.user_id`; `documents` ownership/storage; `paragraphs.page_no`; `contents` v3 và constraints |
 
 ## Giới hạn đã biết
 

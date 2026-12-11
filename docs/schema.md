@@ -1,6 +1,6 @@
 # Sơ đồ DB — Web sản phẩm (schema v3)
 
-> Nguồn sự thật: `backend/app/models.py` + migration `0003_product_auth_upload`.
+> Nguồn sự thật: `backend/app/models.py` + migration `0002_product_auth_upload`.
 > Hợp đồng chi tiết: `docs/DATA_CONTRACT.md`. DDL đầy đủ: `docs/schema.sql`. Vẽ nhanh: `docs/schema.dbml`.
 
 ## 1. Quan hệ

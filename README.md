@@ -2,7 +2,7 @@
 
 Ứng dụng web hỗ trợ sinh viên đọc hiểu tài liệu học thuật tiếng Anh: phát hiện đoạn khó bằng tín hiệu hành vi, gợi ý tóm tắt/giải thích có trích dẫn, kiểm tra mức độ hiểu và dashboard tiến độ.
 
-> **Trạng thái hiện tại (2026-11-10):** repo đang ở **baseline** sau khi reset — chỉ có khung ban đầu (health API + models/schema v1). **Toàn bộ task A1–D9 chưa implement** (xem `docs/ASSIGNMENT.md`). Phần chạy full-stack Docker, auth và upload PDF dưới đây là **mục tiêu** của các task đó, chưa có trong code.
+> **Trạng thái TV1:** migration/auth/ownership/documents/Docker/CI/UI nền tảng đã triển khai. Reader, quiz và dashboard API/UI thuộc TV3/TV4 vẫn chờ task tương ứng.
 
 ## Cấu trúc repo
 
@@ -63,8 +63,10 @@ npm run dev
 
 - `GET /api/health` → `{"status": "ok"}`.
 - `GET /` → thông tin API.
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`.
+- `POST/GET /api/documents`, `GET/DELETE /api/documents/{id}`, `GET /api/documents/{id}/status`, `GET /api/documents/{id}/paragraphs`.
 
-Các endpoint auth/documents/learning và luồng upload PDF **chưa có**; chúng thuộc các task A2–A4, B1–B7, C1–C7, D1–D8 (xem `docs/ASSIGNMENT.md` và `docs/CONTRACTS/`).
+Các endpoint learning và luồng đọc/quiz/dashboard thuộc workstream B/C/D. Auth và documents thuộc TV1 đã triển khai trong phạm vi A1–A8.
 
 ## Kiểm thử & lint
 
