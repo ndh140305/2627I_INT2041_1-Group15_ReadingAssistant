@@ -1,0 +1,366 @@
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+
+import * as authApi from '../api/auth'
+import * as docs from '../api/documents'
+import type { DocumentItem, Paragraph } from '../api/documents'
+import * as learningApi from '../api/learning'
+import { useAuth } from '../auth/context'
+import QuizPanel from '../components/QuizPanel'
+import PdfPane from '../components/PdfPane'
+import ReaderPane from '../components/ReaderPane'
+import SignalOverlay from '../components/SignalOverlay'
+import SupportPanel from '../components/SupportPanel'
+import { EventSdk } from '../lib/events'
+import { BehaviorSignals, describeSignals, thresholdForPopup, type SignalSnapshot } from '../lib/scoring'
+
+export default function Reader() {
+  const { id } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
+  const debug = searchParams.get('debug') === '1'
+  const { user, setUser } = useAuth()
+
+  const [document, setDocument] = useState<DocumentItem | null>(null)
+  const [paragraphs, setParagraphs] = useState<Paragraph[]>([])
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [adaptive, setAdaptive] = useState(true)
+  const [fontSize, setFontSize] = useState(16)
+  const [zoom, setZoom] = useState(1)
+  const [page, setPage] = useState(1)
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [activeParagraphId, setActiveParagraphId] = useState<string | null>(null)
+  const [highlightParagraphId, setHighlightParagraphId] = useState<string | null>(null)
+
+  const [popupParagraph, setPopupParagraph] = useState<Paragraph | null>(null)
+  const [supportParagraphId, setSupportParagraphId] = useState<string | null>(null)
+  const [quizParagraphId, setQuizParagraphId] = useState<string | null>(null)
+  const [signals, setSignals] = useState<SignalSnapshot>({})
+  const [threshold, setThreshold] = useState(user?.threshold ?? 4)
+
+  const sdkRef = useRef<EventSdk | null>(null)
+  const shownPopups = useRef<Set<string>>(new Set())
+  const activePopupRef = useRef(false)
+  const paragraphRefs = useRef<Map<string, HTMLElement>>(new Map())
+
+  // load document + paragraphs + open session + pdf blob
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    ;(async () => {
+      try {
+        const [doc, paragraphList] = await Promise.all([
+          docs.getDocument(id),
+          docs.listParagraphs(id),
+        ])
+        if (!active) return
+        setDocument(doc)
+        setParagraphs(paragraphList.items)
+        const session = await learningApi.createSession(id, true)
+        if (!active) return
+        setSessionId(session.id)
+        setThreshold(session.initial_threshold)
+        const blob = await docs.fetchPdfBlob(id)
+        if (active) setPdfUrl(URL.createObjectURL(blob))
+      } catch (err) {
+        if (active) setError((err as { detail?: string }).detail || 'Không tải được tài liệu')
+      }
+    })()
+    return () => {
+      active = false
+    }
+    // Load once per document; threshold changes must NOT re-open the session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id])
+
+  useEffect(() => {
+    return () => {
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl)
+    }
+  }, [pdfUrl])
+
+  // event SDK lifecycle
+  useEffect(() => {
+    if (!sessionId || !user) return
+    const sdk = new EventSdk({
+      sessionId,
+      readingSpeedWpm: user.reading_speed_wpm,
+      onDwellProgress: (paragraphId, payload) => {
+        evaluateRef.current(paragraphId, payload.ratio)
+      },
+      onDwell: (paragraphId, payload) => {
+        evaluateRef.current(paragraphId, payload.ratio)
+      },
+    })
+    sdkRef.current = sdk
+    return () => {
+      sdk.dispose()
+      sdkRef.current = null
+    }
+  }, [sessionId, user])
+
+  /**
+   * Score a paragraph from ALL live behaviour signals (not just dwell) and fire
+   * the support popup when it crosses the user's threshold (C4/C5, D-33).
+   */
+  const evaluateParagraph = useCallback(
+    (paragraphId: string, dwellRatio: number) => {
+      if (!adaptive) return
+      const paragraph = paragraphs.find((p) => p.id === paragraphId)
+      if (!paragraph) return
+      const live = sdkRef.current?.liveState
+      const revisits = Math.min(live?.revisits.get(paragraphId) ?? 0, 2)
+      const selections = Math.min(live?.selections.get(paragraphId)?.count ?? 0, 2)
+      const fontIncrease = Math.min(live?.fontIncreases ?? 0, 2)
+      const tabHidden = live?.hasVisibleParagraphs
+        ? Math.min(live.tabHiddenDuringReading, 2)
+        : 0
+      const options = {
+        dwellRatio,
+        repeatRead: revisits,
+        reselect: selections,
+        tabHidden,
+        fontIncrease,
+      }
+      const signal = new BehaviorSignals(paragraph.intrinsic_score, options)
+      setSignals((prev) => ({
+        ...prev,
+        [paragraphId]: { score: signal.score, dwellRatio, reason: describeSignals(options) },
+      }))
+      if (activePopupRef.current || shownPopups.current.has(paragraphId)) return
+      if (thresholdForPopup(signal, threshold)) {
+        activePopupRef.current = true
+        shownPopups.current.add(paragraphId)
+        setPopupParagraph(paragraph)
+      }
+    },
+    [adaptive, paragraphs, threshold],
+  )
+
+  // Keep the SDK callback pointing at the newest closure (threshold/paragraphs change often).
+  const evaluateRef = useRef(evaluateParagraph)
+  useEffect(() => {
+    evaluateRef.current = evaluateParagraph
+  }, [evaluateParagraph])
+
+  const handleParagraphRef = useCallback((paragraphId: string, element: HTMLElement | null, wordCount: number) => {
+    if (!element) {
+      sdkRef.current?.unobserveParagraph(paragraphId)
+      paragraphRefs.current.delete(paragraphId)
+      return
+    }
+    if (paragraphRefs.current.get(paragraphId) === element) return
+    paragraphRefs.current.set(paragraphId, element)
+    sdkRef.current?.observeParagraph(paragraphId, element, wordCount)
+  }, [])
+
+  function handleParagraphClick(paragraph: Paragraph) {
+    setActiveParagraphId(paragraph.id)
+    if (paragraph.page_no !== page) setPage(paragraph.page_no)
+  }
+
+  async function persistThreshold(next: number) {
+    const clamped = Math.max(3, Math.min(8, next))
+    setThreshold(clamped)
+    if (user) setUser({ ...user, threshold: clamped })
+    try {
+      const updated = await authApi.updateProfile({ threshold: clamped })
+      if (user) setUser({ ...user, ...updated })
+    } catch {
+      // Non-critical: the local threshold still applies for this session.
+    }
+  }
+
+  function respondPopup(decision: 'yes' | 'no' | 'skip') {
+    const paragraph = popupParagraph
+    setPopupParagraph(null)
+    activePopupRef.current = false
+    if (!paragraph) return
+    if (decision === 'yes') {
+      // Reader said "hard/wants help": lower the threshold so support appears sooner.
+      void persistThreshold(threshold - 1)
+      setSupportParagraphId(paragraph.id)
+    } else if (decision === 'no') {
+      void persistThreshold(threshold + 1)
+    }
+    // skip: keep threshold, do not change it
+  }
+
+  function handleFontChange(delta: number) {
+    setFontSize((size) => {
+      const next = Math.max(12, Math.min(28, size + delta))
+      sdkRef.current?.notifyFontResize(next)
+      return next
+    })
+  }
+
+  function handleZoomChange(delta: number) {
+    setZoom((z) => {
+      const next = Math.max(0.5, Math.min(2, Math.round((z + delta) * 100) / 100))
+      sdkRef.current?.notifyZoom(next)
+      return next
+    })
+  }
+
+  function handleCitationClick(quote: string) {
+    const match = paragraphs.find((p) => p.text.includes(quote))
+    if (match) {
+      setHighlightParagraphId(match.id)
+      const element = paragraphRefs.current.get(match.id)
+      element?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      window.setTimeout(() => setHighlightParagraphId(null), 3000)
+    }
+  }
+
+  const overlayRows = useMemo(
+    () =>
+      paragraphs.map((p) => {
+        const snapshot = signals[p.id]
+        return {
+          paragraphId: p.id,
+          ordinal: p.ordinal,
+          score: snapshot?.score ?? null,
+          dwellRatio: snapshot?.dwellRatio ?? 0,
+          threshold,
+          reason: snapshot?.reason ?? '',
+        }
+      }),
+    [paragraphs, signals, threshold],
+  )
+  if (error) {
+    return (
+      <main className="page">
+        <p className="error-text">{error}</p>
+        <Link className="btn" to="/library">
+          ← Về thư viện
+        </Link>
+      </main>
+    )
+  }
+
+  return (
+    <div>
+      <div className="reader-toolbar">
+        <Link className="btn" to="/library">
+          ← Quay lại
+        </Link>
+        <strong>{document?.title ?? 'Đang tải…'}</strong>
+        <button
+          className={`btn${adaptive ? ' active-toggle' : ''}`}
+          onClick={() => setAdaptive((a) => !a)}
+          aria-pressed={adaptive}
+        >
+          Adaptive: {adaptive ? 'Bật' : 'Tắt'}
+        </button>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <span className="muted">Cỡ chữ</span>
+          <button className="btn" onClick={() => handleFontChange(-1)} aria-label="Giảm cỡ chữ">
+            A-
+          </button>
+          <button className="btn" onClick={() => handleFontChange(1)} aria-label="Tăng cỡ chữ">
+            A+
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <span className="muted">Zoom PDF</span>
+          <button className="btn" onClick={() => handleZoomChange(-0.25)}>
+            −
+          </button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button className="btn" onClick={() => handleZoomChange(0.25)}>
+            +
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <span className="muted">Trang</span>
+          <button className="btn" onClick={() => setPage((p) => Math.max(1, p - 1))}>
+            ‹
+          </button>
+          <span>
+            {page}/{document?.num_pages ?? '?'}
+          </span>
+          <button
+            className="btn"
+            onClick={() => setPage((p) => Math.min(document?.num_pages ?? p + 1, p + 1))}
+          >
+            ›
+          </button>
+        </div>
+      </div>
+
+      <div className="reader">
+        {pdfUrl ? (
+          <PdfPane
+            fileUrl={pdfUrl}
+            page={page}
+            zoom={zoom}
+            paragraphs={paragraphs}
+            activeParagraphId={activeParagraphId}
+            highlightedParagraphId={highlightParagraphId}
+            onPageCount={(count) => setDocument((d) => (d ? { ...d, num_pages: count } : d))}
+          />
+        ) : (
+          <div className="reader-pane pdf-pane">
+            <p className="muted">Đang tải PDF…</p>
+          </div>
+        )}
+        <ReaderPane
+          paragraphs={paragraphs}
+          fontSize={fontSize}
+          activeParagraphId={activeParagraphId}
+          highlightedParagraphId={highlightParagraphId}
+          onParagraphRef={handleParagraphRef}
+          onParagraphClick={handleParagraphClick}
+        />
+      </div>
+
+      {popupParagraph && (
+        <div className="popup" role="dialog" aria-label="Gợi ý hỗ trợ">
+          <p style={{ marginTop: 0 }}>Đoạn này có vẻ khó. Bạn cần hỗ trợ?</p>
+          <div className="popup-actions">
+            <button className="btn primary" onClick={() => respondPopup('yes')}>
+              Có
+            </button>
+            <button className="btn" onClick={() => respondPopup('no')}>
+              Không
+            </button>
+            <button className="btn" onClick={() => respondPopup('skip')}>
+              Bỏ qua
+            </button>
+          </div>
+        </div>
+      )}
+
+      {supportParagraphId && sessionId && (
+        <SupportPanel
+          sessionId={sessionId}
+          paragraphId={supportParagraphId}
+          onClose={() => {
+            setSupportParagraphId(null)
+            setQuizParagraphId(supportParagraphId)
+          }}
+          onCitationClick={handleCitationClick}
+        />
+      )}
+
+      {quizParagraphId && sessionId && (
+        <QuizPanel
+          sessionId={sessionId}
+          paragraphId={quizParagraphId}
+          onClose={() => setQuizParagraphId(null)}
+        />
+      )}
+
+      {debug && (
+        <SignalOverlay
+          rows={overlayRows}
+          threshold={threshold}
+          focused={sdkRef.current?.debugState.focused ?? true}
+          tabVisible={sdkRef.current?.debugState.tabVisible ?? true}
+          pending={sdkRef.current?.debugState.pending ?? 0}
+        />
+      )}
+    </div>
+  )
+}
+
