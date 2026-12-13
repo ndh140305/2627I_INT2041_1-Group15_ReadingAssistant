@@ -17,5 +17,47 @@ services:
       timeout: 5s
       retries: 10
 
+  backend:
+    build: ./backend
+    container_name: reading_assistant_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-reading_assistant}
+      # When set, the backend uses Supabase instead of the local db container.
+      SUPABASE_DB_URL: ${SUPABASE_DB_URL:-}
+      CORS_ORIGINS: '["http://localhost:5173","http://localhost:8080"]'
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
+      REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      MAX_PAGES: ${MAX_PAGES:-100}
+      MAX_PARAGRAPHS: ${MAX_PARAGRAPHS:-400}
+      MAX_GENERATION_PARAGRAPHS: ${MAX_GENERATION_PARAGRAPHS:-60}
+      AI_DAILY_CALL_LIMIT: ${AI_DAILY_CALL_LIMIT:-25}
+      AI_DAILY_PARAGRAPH_LIMIT: ${AI_DAILY_PARAGRAPH_LIMIT:-200}
+      JOB_TIMEOUT_MINUTES: ${JOB_TIMEOUT_MINUTES:-30}
+      STORAGE_ROOT: /data/uploads
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+    volumes:
+      - uploads:/data/uploads
+      - ./data/calibration:/app/../data/calibration:ro
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    container_name: reading_assistant_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+
 volumes:
   pgdata:
+  uploads:
