@@ -32,48 +32,84 @@ export default function Register() {
 
   return (
     <main className="auth-page">
-      <div className="card stack">
-        <h1>Tạo tài khoản</h1>
-        <form className="stack" onSubmit={onSubmit}>
-          <div>
-            <label htmlFor="display">Tên hiển thị (tuỳ chọn)</label>
-            <input
-              id="display"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
+      <div className="auth-side">
+        <div className="brand">
+          <span className="brand-mark">L</span> Lectio
+        </div>
+        <div className="auth-pitch">
+          <h1>Bắt đầu xây dựng thư viện đọc của bạn.</h1>
+          <p>
+            Mỗi tài liệu bạn tải lên được chấm độ khó, tô màu theo mức, và hỗ trợ ngay khi bạn gặp đoạn
+            khó — kèm trích dẫn để bạn kiểm chứng.
+          </p>
+          <div className="auth-sample">
+            <div className="meta">
+              <span>Đoạn 3 · Trang 1</span>
+              <span className="badge medium">Vừa · 0.54</span>
+            </div>
+            <p>
+              Scaled dot-product attention compares a query with a set of keys, producing alignment scores
+              that are normalised before they are applied.
+            </p>
           </div>
-          <div>
-            <label htmlFor="email">Email</label>
-            <input
-              id="email"
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
+        </div>
+        <div className="auth-foot">Nhóm 15 · Tương tác người – máy · INT2041</div>
+      </div>
+
+      <div className="auth-main">
+        <div className="auth-card">
+          <div className="brand">
+            <span className="brand-mark">L</span> Lectio
           </div>
-          <div>
-            <label htmlFor="password">Mật khẩu (ít nhất 8 ký tự)</label>
-            <input
-              id="password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+          {error && <div className="auth-alert">{error}</div>}
+          <h1>Tạo tài khoản</h1>
+          <p className="sub">Bắt đầu xây dựng thư viện đọc của bạn.</p>
+          <form onSubmit={onSubmit}>
+            <div className="field">
+              <label htmlFor="display">
+                Tên hiển thị <span className="muted" style={{ fontWeight: 400 }}>(tuỳ chọn)</span>
+              </label>
+              <input
+                id="display"
+                autoComplete="name"
+                placeholder="Nguyễn Văn A"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="email">Email</label>
+              <input
+                id="email"
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="ban@university.edu.vn"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="password">Mật khẩu</label>
+              <input
+                id="password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Tối thiểu 8 ký tự"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <button className="btn primary" type="submit" disabled={submitting}>
+              {submitting ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
+            </button>
+          </form>
+          <div className="auth-alt">
+            Đã có tài khoản? <Link to="/login">Đăng nhập</Link>
           </div>
-          {error && <p className="error-text">{error}</p>}
-          <button className="btn primary" type="submit" disabled={submitting}>
-            {submitting ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
-          </button>
-        </form>
-        <p className="muted">
-          Đã có tài khoản? <Link to="/login">Đăng nhập</Link>
-        </p>
+        </div>
       </div>
     </main>
   )
