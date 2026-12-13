@@ -37,9 +37,9 @@
 | B3 | PyMuPDF extract + normalize unicode/gạch nối | Đoạn/câu có offset ký tự | 2 | ⬜ |
 | B4 | Tách đoạn/câu + `page_no`/`bbox` | Đoạn có `page_no`; câu offset đúng | 2 | ⬜ |
 | B5 | Phát hiện bố cục cột + thứ tự đọc | PDF 2 cột ra câu đúng thứ tự (test 5 mẫu) | 2 | ⬜ |
-| B6 | Chấm `intrinsic_score` bằng textstat + wordfreq/AWL (thay heuristic) | Unit test; score 0–1; cắt 3 mức có ghi ngưỡng | 3 | ⬜ |
+| B6 | Chấm `intrinsic_score` bằng DeBERTa đóng băng + 6 đặc trưng → LR (D-32) | Unit test; score 0–1; level = argmax; confidence theo §4g | 3 | ⬜ |
 | B7 | Job `stage/progress` + startup reaper + retry | `queued→processing→ready`; restart → `failed` rồi retry được | 2 | ⬜ |
-| B8 | Script F1 trên eval set 8 tài liệu | Báo cáo F1 + chạy được trong CI | 6 | ⬜ |
+| B8 | Script F1 trên eval set (arXiv + VOA, chia theo đoạn — D-30/D-31) | Báo cáo F1 + chạy được trong CI | 6 | ⬜ |
 
 ## C — Thích ứng (TV3)
 
@@ -126,11 +126,13 @@
 
 **B5 — Detect bố cục cột**: phát hiện 1/2 cột, trích theo đúng thứ tự đọc; test 5 PDF mẫu.
 
-**B6 — Chấm độ khó** (`app/services/difficulty.py`): textstat (Flesch-Kincaid, Gunning Fog) + wordfreq/SUBTLEX + tỉ lệ ngoài AWL → chuẩn hoá 0–1 (`intrinsic_score`) → cắt 3 mức `intrinsic_level` theo ngưỡng; unit test + ghi ngưỡng đã chọn.
+**B6 — Chấm độ khó** (`app/services/difficulty.py` + `difficulty_model.py`): `deberta-v3-xsmall` **đóng băng** (embedding 384d) + 6 đặc trưng bề mặt → **Logistic Regression 3 lớp** train trên 400 nhãn người (**D-32 khôi phục D-23**); TF-IDF đã loại; lọc đoạn không phải văn xuôi trước khi chấm; fallback = bề mặt+LR (0.741) khi thiếu torch, rồi Fog. Đầu ra theo **§4g** (level=argmax, score=E[lớp], confidence, model_used). Xem `plan/difficulty-subsystem.md`.
+> **Chi tiết đầy đủ: `plan/difficulty-subsystem.md`** — trạng thái chốt 2026-11-24 (§0.2b), định nghĩa đầu ra (§4g), artifact `data/calibration/`, việc con **B6.1–B6.13 / B8.0–B8.4**. Quyết định D-14…D-32.
 
 **B7 — Job stage/progress + reaper + retry**: cập nhật `stage`/`progress` mỗi bước và commit theo stage; startup reaper đánh dấu job quá hạn → `failed`; endpoint retry reset `queued`.
 
-**B8 — Script F1**: `scripts/eval_f1.py` đọc `data/labels/*.csv`, chạy bộ chấm trên eval set 8 tài liệu, in precision/recall/F1-macro (+ CI); chạy được trong CI.
+**B8 — Script F1**: `scripts/eval_f1.py` đọc `data/labels/*.csv`, **chia test theo đoạn + group theo tài liệu (D-30)**, chạy bộ chấm, in precision/recall/F1-macro (+ CI) và F1 theo từng tài liệu test; chạy được trong CI.
+> **Chi tiết đầy đủ: `plan/difficulty-subsystem.md`** mục 7 (B8.0 thu VOA + reflow theo D-31, B8.1 rubric + mẫu 400 đoạn, B8.2 gán nhãn 2 người, B8.3 script F1 + bootstrap CI, B8.4 nối CI).
 
 ### C — Thích ứng (TV3)
 
