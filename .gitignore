@@ -32,3 +32,7 @@ Thumbs.db
 # Corpus binaries (re-fetchable via data/fetch_arxiv.py)
 data/raw/*.pdf
 data/candidates.json
+# Local database test data and uploads
+backend/.pgtest*/
+backend/data/uploads/
+frontend/test-results/
