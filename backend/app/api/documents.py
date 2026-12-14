@@ -20,6 +20,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -169,8 +170,28 @@ async def upload_document(
         status=DocumentStatus.pending,
         visibility=DocumentVisibility.private,
     )
-    db.add(document)
-    db.flush()
+    try:
+        db.add(document)
+        db.flush()
+    except IntegrityError:
+        # A concurrent identical upload committed first (uq_documents_owner_sha256).
+        db.rollback()
+        storage_path.unlink(missing_ok=True)
+        existing = db.scalar(
+            select(Document).where(Document.owner_id == user.id, Document.sha256 == digest)
+        )
+        if existing is None:
+            raise
+        job = db.scalar(
+            select(IngestJob)
+            .where(IngestJob.document_id == existing.id)
+            .order_by(IngestJob.created_at.desc())
+        )
+        return UploadOut(
+            document_id=existing.id,
+            job_id=job.id if job is not None else None,
+            deduplicated=True,
+        )
 
     job = IngestJob(document_id=document.id, user_id=user.id, status=JobStatus.queued)
     db.add(job)
@@ -270,16 +291,24 @@ def retry_document(
     document: Document = Depends(get_owner_only_document),
     db: Session = Depends(get_db),
 ) -> JobStatusOut:
+    # Row lock: two concurrent retry requests cannot both re-queue the job.
     job = db.scalar(
         select(IngestJob)
         .where(IngestJob.document_id == document.id)
         .order_by(IngestJob.created_at.desc())
+        .with_for_update()
     )
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không có job để thử lại")
     if job.status in (JobStatus.queued, JobStatus.processing):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Job đang chạy, không thể thử lại"
+        )
+    if job.status != JobStatus.failed:
+        # Retry rebuilds every paragraph; on a ready document that would
+        # cascade-delete the reader's contents/quizzes for nothing.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Chỉ thử lại được job đã thất bại"
         )
     job.status = JobStatus.queued
     job.stage = None

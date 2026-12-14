@@ -764,3 +764,82 @@ def test_document_deleted_during_ingest_stops_without_error(
         ingest.run_ingest(body["job_id"])
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
     assert _paragraph_rows(db, body["document_id"]) == []
+
+
+def test_retry_of_ready_document_is_rejected(client, db) -> None:
+    """Retry rebuilds paragraphs; on a ready document that would cascade-delete
+    the reader's sessions data (quizzes, contents) for nothing."""
+    from tests.conftest import auth_headers
+
+    token, body = _uploaded(client, "retryready@example.com")
+    response = client.post(
+        f"/api/documents/{body['document_id']}/retry", headers=auth_headers(token)
+    )
+    assert response.status_code == 409
+    assert len(_paragraph_rows(db, body["document_id"])) > 0
+
+
+def test_retry_of_failed_document_runs_again(client, db) -> None:
+    from tests.conftest import auth_headers
+
+    from app.models import IngestJob, JobStatus
+
+    token, body = _uploaded(client, "retryfailed@example.com")
+    job = db.get(IngestJob, body["job_id"])
+    job.status = JobStatus.failed
+    db.commit()
+    response = client.post(
+        f"/api/documents/{body['document_id']}/retry", headers=auth_headers(token)
+    )
+    assert response.status_code == 200
+    db.expire_all()
+    job = db.get(IngestJob, body["job_id"])
+    assert job.status == JobStatus.ready
+    assert job.attempts == 2
+
+
+def test_concurrent_duplicate_upload_returns_existing_document(client, monkeypatch) -> None:
+    """Two identical uploads racing past the dedupe check: the loser hits
+    uq_documents_owner_sha256 and must get the winner's document, not a 500."""
+    import hashlib
+    import uuid as uuid_mod
+
+    from tests.conftest import auth_headers, register
+    from tests.helpers import make_pdf, pdf_upload
+
+    from app.api import documents as documents_api
+    from app.db import SessionLocal
+    from app.models import Document, IngestJob, JobStatus, User
+
+    token = register(client, "race@example.com")["access_token"]
+    data = make_pdf(pages=1)
+    real_inspect = documents_api.inspect_pdf
+    winner: dict = {}
+
+    def racing_inspect(path):
+        with SessionLocal() as other:  # the other request commits first
+            user = other.query(User).filter_by(email="race@example.com").one()
+            document = Document(
+                id=uuid_mod.uuid4(),
+                owner_id=user.id,
+                title="winner",
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+            other.add(document)
+            other.flush()
+            other.add(IngestJob(document_id=document.id, user_id=user.id, status=JobStatus.ready))
+            other.commit()
+            winner["id"] = str(document.id)
+        return real_inspect(path)
+
+    monkeypatch.setattr(documents_api, "inspect_pdf", racing_inspect)
+    response = client.post(
+        "/api/documents",
+        headers=auth_headers(token),
+        files=pdf_upload(data),
+        data={"title": "loser"},
+    )
+    assert response.status_code in (200, 201)
+    body = response.json()
+    assert body["deduplicated"] is True
+    assert body["document_id"] == winner["id"]
