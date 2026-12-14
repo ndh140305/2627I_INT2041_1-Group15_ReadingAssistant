@@ -898,3 +898,58 @@ def test_pdf_at_max_pages_is_accepted(client, db, monkeypatch) -> None:
     assert _post_pdf(client, token, make_pdf(pages=3)).status_code == 201
     assert _post_pdf(client, token, make_pdf(pages=4)).status_code == 422
     assert _stored_rows(db) == (1, 1)
+
+
+def _heading_pdf(path, heading_bold: bool, inline_bold: bool = False) -> None:
+    """A heading line set in the body size, then a body paragraph right below."""
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    page.insert_text(
+        (280, 100), "Abstract", fontsize=FONT, fontname="hebo" if heading_bold else "helv"
+    )
+    y = 100 + LINE_STEP
+    for index, line in enumerate(PARAGRAPH_LINES):
+        if inline_bold and index == 1:
+            # one bold word inside a body line must not split the paragraph
+            page.insert_text((72, y), "Bold", fontsize=FONT, fontname="hebo")
+            page.insert_text((100, y), line, fontsize=FONT)
+        else:
+            page.insert_text((72, y), line, fontsize=FONT)
+        y += LINE_STEP
+    doc.save(path)
+    doc.close()
+
+
+def test_bold_heading_line_in_body_size_is_its_own_block(tmp_path) -> None:
+    """Regression (app run, doc04): "Abstract" (bold, body size) was glued to the
+    abstract, so the first quiz question read "Abstract Channel _____ ..."."""
+    path = tmp_path / "heading.pdf"
+    _heading_pdf(path, heading_bold=True)
+    texts = [b.text for b in extract_document(path, max_pages=5).blocks]
+    assert texts == ["Abstract", " ".join(PARAGRAPH_LINES)]
+
+
+def test_inline_bold_word_does_not_split_paragraph(tmp_path) -> None:
+    path = tmp_path / "inline.pdf"
+    _heading_pdf(path, heading_bold=True, inline_bold=True)
+    blocks = extract_document(path, max_pages=5).blocks
+    assert len(blocks) == 2
+    assert blocks[1].text.startswith(PARAGRAPH_LINES[0])
+
+
+def test_bold_run_in_heading_on_same_row_keeps_paragraph_whole(tmp_path) -> None:
+    """Regression (test-3.pdf): a bold run-in heading starts a fraction lower than
+    the body text on its row; sorting by y alone put it after the first body line
+    and cut the paragraph in two."""
+    path = tmp_path / "runin.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    page.insert_text((72, 100.4), "Encoder:", fontsize=FONT, fontname="hebo")
+    y = 100
+    for index, line in enumerate(PARAGRAPH_LINES):
+        page.insert_text((130 if index == 0 else 72, y), line, fontsize=FONT)
+        y += LINE_STEP
+    doc.save(path)
+    doc.close()
+    texts = [b.text for b in extract_document(path, max_pages=5).blocks]
+    assert texts == ["Encoder:", " ".join(PARAGRAPH_LINES)]
