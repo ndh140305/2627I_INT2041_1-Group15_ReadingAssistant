@@ -6,6 +6,8 @@ file and no network.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import fitz
 import pytest
 
@@ -609,3 +611,156 @@ def test_ingest_cap_keeps_prose_and_records_warning(client, db, monkeypatch) -> 
     job = db.get(IngestJob, body["job_id"])
     assert job.status.value == "ready"
     assert "4" in (job.error or "")  # number of dropped blocks is reported
+
+
+# --- Job lifecycle (B7): retry, claim, reaper, delete during ingest -----------
+
+
+def _uploaded(client, email: str):
+    """Upload a small PDF; TestClient runs the background ingest before returning."""
+    from tests.conftest import auth_headers, register
+    from tests.helpers import make_pdf, pdf_upload
+
+    token = register(client, email)["access_token"]
+    body = client.post(
+        "/api/documents",
+        headers=auth_headers(token),
+        files=pdf_upload(make_pdf(pages=2)),
+        data={"title": "lifecycle"},
+    ).json()
+    return token, body
+
+
+def _paragraph_rows(db, document_id) -> list:
+    from sqlalchemy import select
+
+    from app.models import Paragraph
+
+    db.expire_all()
+    return db.scalars(
+        select(Paragraph).where(Paragraph.document_id == document_id).order_by(Paragraph.ordinal)
+    ).all()
+
+
+def _requeue(db, job_id) -> None:
+    from app.models import IngestJob, JobStatus
+
+    job = db.get(IngestJob, job_id)
+    job.status = JobStatus.queued
+    db.commit()
+
+
+def test_rerun_after_requeue_replaces_paragraphs_without_duplicates(client, db) -> None:
+    from app.services.ingest import run_ingest
+
+    _, body = _uploaded(client, "rerun@example.com")
+    first = [(p.ordinal, p.text) for p in _paragraph_rows(db, body["document_id"])]
+    assert first
+    _requeue(db, body["job_id"])
+    run_ingest(body["job_id"])
+    second = [(p.ordinal, p.text) for p in _paragraph_rows(db, body["document_id"])]
+    assert second == first
+
+
+def test_run_ingest_only_claims_a_queued_job(client, db) -> None:
+    """A second worker (double retry click, duplicate task) must not run the job again."""
+    from app.models import IngestJob, JobStatus
+    from app.services.ingest import run_ingest
+
+    _, body = _uploaded(client, "claim@example.com")
+    job = db.get(IngestJob, body["job_id"])
+    job.status = JobStatus.processing  # someone else owns it
+    attempts = job.attempts
+    db.commit()
+    run_ingest(body["job_id"])
+    db.expire_all()
+    job = db.get(IngestJob, body["job_id"])
+    assert job.status == JobStatus.processing
+    assert job.attempts == attempts
+
+
+def test_failed_rerun_keeps_previous_paragraphs(client, db, monkeypatch) -> None:
+    """Old rows are replaced in one transaction, only once the new ones are ready."""
+    from app.models import Document, DocumentStatus, IngestJob, JobStatus
+    from app.services import ingest
+
+    _, body = _uploaded(client, "keep@example.com")
+    before = [p.id for p in _paragraph_rows(db, body["document_id"])]
+
+    def boom(texts):
+        raise RuntimeError("scoring crashed")
+
+    monkeypatch.setattr(ingest.difficulty_model, "score_paragraphs", boom)
+    _requeue(db, body["job_id"])
+    ingest.run_ingest(body["job_id"])
+
+    db.expire_all()
+    assert db.get(IngestJob, body["job_id"]).status == JobStatus.failed
+    assert db.get(Document, body["document_id"]).status == DocumentStatus.failed
+    assert [p.id for p in _paragraph_rows(db, body["document_id"])] == before
+
+
+def _age_job(db, job_id, minutes: int, *, status, started: bool) -> None:
+    from datetime import timedelta
+
+    from app.compat import UTC
+    from app.models import IngestJob
+
+    job = db.get(IngestJob, job_id)
+    old = datetime.now(UTC) - timedelta(minutes=minutes)
+    job.status = status
+    job.created_at = old
+    job.started_at = old if started else None
+    db.commit()
+
+
+def test_reaper_fails_stale_queued_and_processing_jobs(client, db) -> None:
+    from app.models import IngestJob, JobStatus
+    from app.services.ingest import reap_stale_jobs
+
+    _, queued = _uploaded(client, "reap1@example.com")
+    _, processing = _uploaded(client, "reap2@example.com")
+    _age_job(db, queued["job_id"], 120, status=JobStatus.queued, started=False)
+    _age_job(db, processing["job_id"], 120, status=JobStatus.processing, started=True)
+
+    assert reap_stale_jobs(db) == 2
+    db.expire_all()
+    for body in (queued, processing):
+        job = db.get(IngestJob, body["job_id"])
+        assert job.status == JobStatus.failed
+        assert job.error
+
+
+def test_reaper_keeps_recent_jobs(client, db) -> None:
+    from app.models import IngestJob, JobStatus
+    from app.services.ingest import reap_stale_jobs
+
+    _, body = _uploaded(client, "reap3@example.com")
+    _age_job(db, body["job_id"], 1, status=JobStatus.queued, started=False)
+    assert reap_stale_jobs(db) == 0
+    db.expire_all()
+    assert db.get(IngestJob, body["job_id"]).status == JobStatus.queued
+
+
+def test_document_deleted_during_ingest_stops_without_error(
+    client, db, monkeypatch, caplog
+) -> None:
+    from app.db import SessionLocal
+    from app.models import Document
+    from app.services import ingest
+
+    _, body = _uploaded(client, "deleted@example.com")
+    real_segment = ingest.segment_blocks
+
+    def delete_then_segment(blocks):
+        with SessionLocal() as other:  # the user deletes the document meanwhile
+            other.delete(other.get(Document, body["document_id"]))
+            other.commit()
+        return real_segment(blocks)
+
+    monkeypatch.setattr(ingest, "segment_blocks", delete_then_segment)
+    _requeue(db, body["job_id"])
+    with caplog.at_level("ERROR"):
+        ingest.run_ingest(body["job_id"])
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    assert _paragraph_rows(db, body["document_id"]) == []
