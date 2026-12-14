@@ -369,6 +369,23 @@ def _join_continuations(blocks: list[TextBlock]) -> list[TextBlock]:
     return [block for segment in segments for block in segment]
 
 
+def _count_gaps(covered: list[bool], min_gap: float) -> int:
+    """Blank runs at least ``min_gap`` bins wide between the leftmost and rightmost text."""
+    if True not in covered:
+        return 0
+    first = covered.index(True)
+    last = len(covered) - 1 - covered[::-1].index(True)
+    gaps = 0
+    run = 0
+    for value in covered[first : last + 1]:
+        if value:
+            gaps += run >= min_gap
+            run = 0
+        else:
+            run += 1
+    return gaps
+
+
 def _detect_gutter(words: list[tuple], width: float) -> float | None:
     """Return the x-centre of a vertical text-free gutter, or None for single column.
 
@@ -376,6 +393,10 @@ def _detect_gutter(words: list[tuple], width: float) -> float | None:
     page. We build an x-coverage histogram from the word boxes and look for a
     gap in the central region (30%–70% of the width) that is wide enough to be a
     gutter and has real text on both sides.
+
+    A full-page table also leaves blank strips running the whole page height, one
+    between each pair of table columns (doc08 pages 28, 30, 31). A two-column page
+    has exactly one, so a page with two or more such strips is read as one column.
     """
     if len(words) < 20 or width <= 0:
         return None
@@ -386,6 +407,10 @@ def _detect_gutter(words: list[tuple], width: float) -> float | None:
         last = min(bins - 1, int(word[2] / width * bins))
         for index in range(first, last + 1):
             covered[index] = True
+
+    min_gap = bins * 0.012
+    if _count_gaps(covered, min_gap) > 1:
+        return None
 
     lo = int(0.30 * bins)
     hi = int(0.70 * bins)
@@ -402,7 +427,7 @@ def _detect_gutter(words: list[tuple], width: float) -> float | None:
     if run_start is not None and (best is None or (hi - run_start) > (best[1] - best[0])):
         best = (run_start, hi)
 
-    if best is None or (best[1] - best[0]) < bins * 0.012:
+    if best is None or (best[1] - best[0]) < min_gap:
         return None
     gutter = (best[0] + best[1]) / 2 / bins * width
 

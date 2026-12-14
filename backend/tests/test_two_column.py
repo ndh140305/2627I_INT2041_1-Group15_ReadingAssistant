@@ -118,3 +118,49 @@ def test_single_column_pdf_not_split() -> None:
     assert extracted.is_single_column is True
     assert len(extracted.blocks) == 1
     assert "Line 0" in extracted.blocks[0].text and "Line 7" in extracted.blocks[0].text
+
+
+# --- Full-page tables are not a two-column layout -----------------------------
+# doc08 (pages 28, 30, 31) holds full-page tables whose blank strip between two
+# table columns runs the whole page height, like a gutter. A table has two or
+# more such strips; a two-column text page has exactly one.
+
+TABLE_ROWS = [
+    ("k1", "Orange was placed on the plate", "Put orange in the oven"),
+    ("k2", "Coke can near the sink", "Put coke can on the plate"),
+    ("b2", "Pink cup in the middle", "Put pink cup in the sink"),
+    ("b3", "Black bowl on the left", "Pour the bowl in the sink"),
+]
+
+
+def _three_column_table_pdf(path) -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    y = 80
+    for repeat in range(6):
+        for scene, placement, task in TABLE_ROWS:
+            page.insert_text((60, y), f"{scene}{repeat}", fontsize=9)
+            page.insert_text((150, y), placement, fontsize=9)
+            page.insert_text((360, y), task, fontsize=9)
+            y += 16
+    doc.save(path)
+    doc.close()
+
+
+def test_full_page_table_is_not_two_columns(tmp_path) -> None:
+    path = tmp_path / "table.pdf"
+    _three_column_table_pdf(path)
+    extracted = extract_document(path, max_pages=5)
+    assert extracted.is_single_column is True
+    text = " ".join(block.text for block in extracted.blocks)
+    # rows stay in row order instead of reading the whole middle column first
+    assert text.index("Put orange in the oven") < text.index("Coke can near the sink")
+
+
+def test_doc08_real_pdf_is_single_column() -> None:
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "data/raw/doc08_arxiv_2611.05368.pdf"
+    if not path.exists():
+        pytest.skip("data/raw/doc08 không có (PDF bị gitignore)")
+    assert extract_document(path, max_pages=100).is_single_column is True
