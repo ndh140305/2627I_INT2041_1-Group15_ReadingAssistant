@@ -522,3 +522,90 @@ def test_caption_patterns(text) -> None:
 @pytest.mark.parametrize("text", ["(the main result) holds", "tables of results", "a figure"])
 def test_body_text_is_not_a_caption(text) -> None:
     assert not _CAPTION.match(text)
+
+
+# --- Paragraph cap (MAX_PARAGRAPHS) -------------------------------------------
+# Figure labels, captions and footnotes are separate blocks now, so a document
+# can reach the cap with fragments; the cap must not cut real body text first.
+
+
+def _span(text: str, start: int = 0):
+    from app.services.segment import ParagraphSpan
+
+    return ParagraphSpan(text=text, char_start=start, char_end=start + len(text), sentences=[])
+
+
+def _prose_if_long(text: str) -> bool:
+    return text.startswith("prose")
+
+
+def test_cap_keeps_everything_under_the_limit() -> None:
+    from app.services.ingest import select_paragraphs
+
+    spans = [_span("label"), _span("prose a")]
+    kept, dropped = select_paragraphs(spans, 2, is_prose=_prose_if_long)
+    assert kept == spans and dropped == 0
+
+
+def test_cap_drops_non_prose_before_prose_and_keeps_order() -> None:
+    from app.services.ingest import select_paragraphs
+
+    texts = ["label 1", "prose a", "label 2", "label 3", "prose b", "label 4", "prose c"]
+    kept, dropped = select_paragraphs([_span(t) for t in texts], 5, is_prose=_prose_if_long)
+    # all prose kept; the free slots go to the earliest non-prose blocks
+    assert [s.text for s in kept] == ["label 1", "prose a", "label 2", "prose b", "prose c"]
+    assert dropped == 2
+
+
+def test_cap_with_more_prose_than_limit_keeps_first_prose_only() -> None:
+    from app.services.ingest import select_paragraphs
+
+    texts = ["label", "prose a", "prose b", "prose c"]
+    kept, dropped = select_paragraphs([_span(t) for t in texts], 2, is_prose=_prose_if_long)
+    assert [s.text for s in kept] == ["prose a", "prose b"]
+    assert dropped == 2
+
+
+def _labels_then_prose_pdf() -> bytes:
+    from tests.helpers import PROSE
+
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    for index, y in enumerate((100, 140, 180, 220)):  # small figure labels, own blocks
+        page.insert_text((72, y), f"panel {index}", fontsize=6)
+    page.insert_textbox(fitz.Rect(72, 300, 520, 600), PROSE, fontsize=10)
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    page.insert_textbox(fitz.Rect(72, 100, 520, 400), PROSE, fontsize=10)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_ingest_cap_keeps_prose_and_records_warning(client, db, monkeypatch) -> None:
+    from tests.conftest import auth_headers, register
+    from tests.helpers import pdf_upload
+
+    from app.config import settings
+    from app.models import IngestJob
+    from app.services.ingest import run_ingest
+
+    monkeypatch.setattr(settings, "max_paragraphs", 2)
+    token = register(client, "cap@example.com")["access_token"]
+    body = client.post(
+        "/api/documents",
+        headers=auth_headers(token),
+        files=pdf_upload(_labels_then_prose_pdf()),
+        data={"title": "cap"},
+    ).json()
+    run_ingest(body["job_id"])
+
+    items = client.get(
+        f"/api/documents/{body['document_id']}/paragraphs", headers=auth_headers(token)
+    ).json()["items"]
+    assert len(items) == 2
+    assert all("panel" not in item["text"] for item in items)
+    assert [item["ordinal"] for item in items] == [0, 1]
+    db.expire_all()
+    job = db.get(IngestJob, body["job_id"])
+    assert job.status.value == "ready"
+    assert "4" in (job.error or "")  # number of dropped blocks is reported
