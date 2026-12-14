@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import math
+import re
 import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -82,6 +85,7 @@ class _Line:
     x1: float
     y1: float
     block: int
+    line: int = 0
     column: int = 0
     band: int = 0
 
@@ -109,9 +113,64 @@ def _page_lines(page) -> tuple[list[_Line], list[tuple]]:
                 x1=max(w[2] for w in ws),
                 y1=max(w[3] for w in ws),
                 block=key[0],
+                line=key[1],
             )
         )
     return lines, words
+
+
+# Running headers/footers live in the top/bottom margin band. Position alone is not
+# enough: real body lines and footnotes also reach into this band (doc02, doc07), so
+# a margin line is only dropped when it repeats across pages or is a page number.
+# 8% keeps a body line set at the usual 1-inch (72pt) margin out of the band; in the
+# corpus, headers sit within the top 5% and footers below 92% of the page height.
+MARGIN_FRACTION = 0.08
+REPEAT_MIN_PAGES = 2
+REPEAT_MIN_SHARE = 0.3
+_PAGE_NUMBER = re.compile(
+    r"^(?:page\s+)?(?:\d{1,4}|[ivxlcdm]{1,6})(?:\s*(?:of|/)\s*\d{1,4})?$", re.IGNORECASE
+)
+# Rotated text (arXiv side watermark, rotated axis labels) is never reading text.
+ROTATED_ASPECT = 2.0
+ROTATED_MIN_CHARS = 12
+
+
+def _in_margin(line: _Line, page_height: float) -> bool:
+    return (
+        line.y1 <= MARGIN_FRACTION * page_height or line.y0 >= (1 - MARGIN_FRACTION) * page_height
+    )
+
+
+def _signature(text: str) -> str:
+    """Page-independent form of a margin line: case-folded, digits collapsed."""
+    return re.sub(r"\d+", "#", " ".join(text.lower().split()))
+
+
+def _is_rotated(line: _Line) -> bool:
+    width = line.x1 - line.x0
+    height = line.y1 - line.y0
+    chars = len(line.text.replace(" ", ""))
+    return chars >= ROTATED_MIN_CHARS and height > ROTATED_ASPECT * max(width, 0.1)
+
+
+def _repeated_margin_signatures(pages: list[tuple[list[_Line], float]]) -> set[str]:
+    """Signatures of margin lines that recur on enough pages to be headers/footers."""
+    seen_on: dict[str, set[int]] = defaultdict(set)
+    for page_index, (lines, page_height) in enumerate(pages):
+        for line in lines:
+            if _in_margin(line, page_height):
+                seen_on[_signature(line.text)].add(page_index)
+    needed = max(REPEAT_MIN_PAGES, math.ceil(REPEAT_MIN_SHARE * len(pages)))
+    return {sig for sig, page_set in seen_on.items() if len(page_set) >= needed}
+
+
+def _is_page_furniture(line: _Line, page_height: float, repeated: set[str]) -> bool:
+    if _is_rotated(line):
+        return True
+    if not _in_margin(line, page_height):
+        return False
+    text = " ".join(line.text.split())
+    return bool(_PAGE_NUMBER.match(text)) or _signature(text) in repeated
 
 
 def _detect_gutter(words: list[tuple], width: float) -> float | None:
@@ -237,17 +296,32 @@ def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
         if num_pages > max_pages:
             raise PdfValidationError(f"PDF vượt quá {max_pages} trang")
 
+        # Pass 1: read every page so repeated header/footer lines can be recognised.
+        pages: list[tuple[list[_Line], list[tuple], float, float]] = []
+        for page_index in range(num_pages):
+            page = doc[page_index]
+            lines, words = _page_lines(page)
+            pages.append((lines, words, page.rect.width or 1.0, page.rect.height or 1.0))
+        repeated = _repeated_margin_signatures([(p[0], p[3]) for p in pages])
+
+        # Pass 2: drop page furniture *before* layout detection, so a full-width
+        # running header cannot fill the gutter and hide a two-column page.
         all_blocks: list[TextBlock] = []
         any_two_column = False
         any_text = False
-        for page_index in range(num_pages):
-            page = doc[page_index]
-            width = page.rect.width or 1.0
-            page_height = page.rect.height or 1.0
-            lines, words = _page_lines(page)
-            if not words:
+        for page_index, (raw_lines, raw_words, width, page_height) in enumerate(pages):
+            if not raw_words:
                 continue
             any_text = True
+            dropped = {
+                (line.block, line.line)
+                for line in raw_lines
+                if _is_page_furniture(line, page_height, repeated)
+            }
+            lines = [line for line in raw_lines if (line.block, line.line) not in dropped]
+            words = [w for w in raw_words if (w[5], w[6]) not in dropped]
+            if not lines:
+                continue
             gutter = _detect_gutter(words, width)
             if gutter is not None:
                 any_two_column = True
