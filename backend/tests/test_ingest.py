@@ -9,7 +9,7 @@ from __future__ import annotations
 import fitz
 import pytest
 
-from app.services.extract import _FOOTNOTE, extract_document
+from app.services.extract import _CAPTION, _FOOTNOTE, dominant_size, extract_document
 from app.services.segment import segment_blocks
 
 PAGE_W, PAGE_H = 612, 792
@@ -408,3 +408,117 @@ def test_footnote_markers_from_real_papers(text) -> None:
 @pytest.mark.parametrize("text", ["In 2020 the method", "the 3 models", "A model"])
 def test_body_text_is_not_a_footnote(text) -> None:
     assert not _FOOTNOTE.match(text)
+
+
+# --- Splitting blocks by font size -------------------------------------------
+
+
+def _stacked_pdf(path, items: list[tuple[str, float]], *, step: float = 12.5) -> None:
+    """Lines stacked with a tight, constant gap; only the font size differs."""
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    y = 120
+    for text, size in items:
+        page.insert_text((72, y), text, fontsize=size)
+        y += step
+    doc.save(path)
+    doc.close()
+
+
+BODY_LINES = [
+    "Body text of the paper runs in the normal size and reads like prose,",
+    "carrying on for a few lines so that it forms a proper paragraph.",
+]
+
+
+def test_footnote_in_smaller_size_is_split_from_body(tmp_path) -> None:
+    path = tmp_path / "footnote_size.pdf"
+    footnote = "Equal contribution. Correspondence to the first author."
+    _stacked_pdf(path, [(line, 10) for line in BODY_LINES] + [(footnote, 8)])
+    assert _texts(path) == [" ".join(BODY_LINES), footnote]
+
+
+def test_caption_in_smaller_size_is_split_from_body(tmp_path) -> None:
+    path = tmp_path / "caption_size.pdf"
+    caption = "Figure 2: The task and the dataset in numbers."
+    _stacked_pdf(path, [(caption, 9)] + [(line, 10.9) for line in BODY_LINES])
+    assert _texts(path) == [caption, " ".join(BODY_LINES)]
+
+
+def test_heading_in_larger_size_is_split_from_body(tmp_path) -> None:
+    path = tmp_path / "heading_size.pdf"
+    _stacked_pdf(path, [("3 Method", 14)] + [(line, 10) for line in BODY_LINES], step=14)
+    assert _texts(path) == ["3 Method", " ".join(BODY_LINES)]
+
+
+def test_small_size_jitter_does_not_split(tmp_path) -> None:
+    path = tmp_path / "jitter.pdf"
+    _stacked_pdf(path, [(BODY_LINES[0], 10), (BODY_LINES[1], 10.3)])
+    assert _texts(path) == [" ".join(BODY_LINES)]
+
+
+def test_dominant_size_is_weighted_by_characters() -> None:
+    # A body line with a short superscript keeps the body size.
+    assert dominant_size([(10.0, 60), (6.0, 2)]) == 10.0
+    assert dominant_size([(6.0, 1), (10.0, 3), (10.0, 4)]) == 10.0
+    assert dominant_size([]) == 0.0
+
+
+def test_join_skips_figure_labels_in_small_print(tmp_path) -> None:
+    """Small figure text at the top of the next page sits between the halves."""
+    path = tmp_path / "figure_labels.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    y = 0.88 * PAGE_H - 2 * LINE_STEP
+    for line in PAGE1_TAIL:
+        page.insert_text((72, y), line, fontsize=FONT)
+        y += LINE_STEP
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    for i, label in enumerate(["prepare three copies", "query key", "brickwall", "readout"]):
+        page.insert_text((72 + 110 * i, 90), label, fontsize=5.9)
+    y = 160
+    for line in PAGE2_HEAD:
+        page.insert_text((72, y), line, fontsize=FONT)
+        y += LINE_STEP
+    doc.save(path)
+    doc.close()
+
+    texts = _texts(path)
+    assert texts[0] == " ".join(PAGE1_TAIL + PAGE2_HEAD)
+    # The labels share one baseline, so PyMuPDF reports them as one line; they
+    # stay as their own block after the joined paragraph.
+    assert texts[1:] == ["prepare three copies query key brickwall readout"]
+
+
+def test_join_refuses_continuation_in_other_size(tmp_path) -> None:
+    path = tmp_path / "other_size.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    y = 0.88 * PAGE_H - 2 * LINE_STEP
+    for line in PAGE1_TAIL:
+        page.insert_text((72, y), line, fontsize=FONT)
+        y += LINE_STEP
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    small = "lowercase figure annotation text that is not part of the paragraph"
+    page.insert_text((72, 100), small, fontsize=6)
+    doc.save(path)
+    doc.close()
+    assert _texts(path) == [" ".join(PAGE1_TAIL), small]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Figure 3: The task.",
+        "Fig. 4 shows",
+        "Table 2: Task-parameter spaces",
+        "(a) Broad full-pose reaching (b) High terminal precision",  # doc02
+    ],
+)
+def test_caption_patterns(text) -> None:
+    assert _CAPTION.match(text)
+
+
+@pytest.mark.parametrize("text", ["(the main result) holds", "tables of results", "a figure"])
+def test_body_text_is_not_a_caption(text) -> None:
+    assert not _CAPTION.match(text)
