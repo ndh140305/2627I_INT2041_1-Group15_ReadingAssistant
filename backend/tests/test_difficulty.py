@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import statistics
+
+import pytest
+
 from app.services import difficulty
 
 
@@ -146,3 +150,62 @@ def test_bracket_citation_at_start_of_sentence_is_prose() -> None:
         "here while keeping the evaluation protocol fixed across all of the compared methods."
     )
     assert difficulty.is_prose(text) is True
+
+
+# --- Fog fallback tier (B6.11, D-16, D-29) -------------------------------------
+
+EASY = (
+    "The cat sat on the mat. It was a warm day. The sun was out and the sky was blue. "
+    "We went to the park and had a nice time with our friends and our dog."
+)
+HARD = (
+    "Notwithstanding considerable methodological heterogeneity, contemporary "
+    "investigations consistently demonstrate that morphological complexity, "
+    "syntactic embedding, and terminological unfamiliarity jointly determine the "
+    "comprehensibility of specialised academic exposition for intermediate readers."
+)
+
+
+def test_fog_fallback_output_follows_the_contract() -> None:
+    result = difficulty.score_paragraph(HARD)
+    assert result["model_used"] == "fog"
+    assert result["intrinsic_confidence"] == "low"  # B6.11: Fog is always low confidence
+    assert result["intrinsic_level"] in {"easy", "medium", "hard"}
+    assert 0.0 <= result["intrinsic_score"] <= 1.0
+
+
+def test_fog_fallback_ranks_harder_text_higher() -> None:
+    easy = difficulty.score_paragraph(EASY)
+    hard = difficulty.score_paragraph(HARD)
+    assert hard["intrinsic_score"] > easy["intrinsic_score"]
+    assert easy["intrinsic_level"] == "easy"
+    assert hard["intrinsic_level"] == "hard"
+
+
+def test_fog_score_is_min_max_over_plan_bounds() -> None:
+    low, high = difficulty.FOG_BOUNDS
+    assert difficulty.fog_score(low) == 0.0
+    assert difficulty.fog_score(high) == 1.0
+    assert difficulty.fog_score(low - 5) == 0.0
+    assert difficulty.fog_score(high + 5) == 1.0
+
+
+def test_short_paragraph_fog_is_shrunk_towards_document_median() -> None:
+    """D-16: alpha = clamp(n/100, 0.25, 1); fog_eff = a*fog + (1-a)*fog_doc."""
+    fog_para = difficulty.extract_features(HARD).fog
+    n_words = difficulty.extract_features(HARD).n_words
+    alpha = max(0.25, min(1.0, n_words / 100))
+    expected = alpha * fog_para + (1 - alpha) * 10.0
+    assert difficulty.shrunk_fog(HARD, document_fog=10.0) == pytest.approx(expected)
+    assert difficulty.shrunk_fog(HARD, document_fog=None) == pytest.approx(fog_para)
+
+
+def test_score_paragraphs_uses_document_median_of_prose_only() -> None:
+    texts = [EASY, HARD, "12 34 56 78 90 % % % ± ± ± 1 2 3"]
+    prose_fogs = [difficulty.extract_features(t).fog for t in (EASY, HARD)]
+    assert difficulty.document_fog(texts) == pytest.approx(statistics.median(prose_fogs))
+    assert difficulty.document_fog(["12 34 56 % % %"]) is None
+    results = difficulty.score_paragraphs(texts)
+    assert results[2]["is_prose"] is False
+    assert results[2]["model_used"] == "fog"
+    assert all(r["model_used"] == "fog" for r in results)
