@@ -6,19 +6,27 @@ without waiting for ingestion.
 
 | File | Title | Layout | Difficulty on our model |
 |---|---|---|---|
-| `test-1.pdf` | Solar System — Simple English Wikipedia | single column, images | mostly **easy** (mean score 0.17) |
-| `test-2.pdf` | Photosynthesis — Wikipedia | single column, diagram | **hard** heavy (mean 0.62) |
-| `test-3.pdf` | Attention Is All You Need (NeurIPS 2017) | single column, equations | mixed (mean 0.52) |
-| `test-4.pdf` | Deep Residual Learning (CVPR 2016) | **two columns**, figures/tables | mixed, hard-leaning (mean 0.52) |
-| `test-5.pdf` | BERT (NAACL 2019) | **two columns**, tables | mixed (mean 0.38) |
+| `test-1.pdf` | Solar System — Simple English Wikipedia | single column, images | easy-leaning: 24 easy / 10 medium / 14 hard (mean 0.43) |
+| `test-2.pdf` | Photosynthesis — Wikipedia | single column, diagram | hard-leaning: 16 / 18 / 28 (mean 0.56) |
+| `test-3.pdf` | Attention Is All You Need (NeurIPS 2017) | single column, equations | mixed: 22 / 3 / 13 (mean 0.44) |
+| `test-4.pdf` | Deep Residual Learning (CVPR 2016) | **two columns**, figures/tables | mixed: 6 / 16 / 8 (mean 0.54) |
+| `test-5.pdf` | BERT (NAACL 2019) | **two columns**, tables | easy-leaning: 54 / 11 / 23 (mean 0.34) |
 
-Measured after the seed bundle was rebuilt on 2026-12-15 (deberta+lr artifact, extractor with heading/figure-text fixes): every document has
-prose paragraphs at all three levels, so the colour legend, the popup and the quiz can
-all be demonstrated on any of them.
+Counts are prose paragraphs easy / medium / hard. Measured after the seed bundle was rebuilt
+on 2026-12-15 with the **v3** difficulty artifact (deberta+lr trained on human labels,
+`labels_TV2.csv`; see `data/calibration/difficulty_v1.json`) and the extractor with
+heading/figure-text fixes. Every document has prose paragraphs at all three levels, so
+the colour legend, the popup and the quiz can all be demonstrated on any of them.
+
+The v3 model was trained on 140 arXiv paragraphs only (no easy corpus yet, D-26), and
+its held-out macro-F1 is 0.44, below the 0.65 target. Levels on these demo documents
+are therefore rough: for example a third of the Simple English Wikipedia paragraphs come
+out as hard.
 
 ## No overlap with the training corpus
 
-Training used **arXiv 2611.\*** IDs, **PLOS ONE** papers and **OneStopEnglish**. The
+Training data so far: **arXiv 2611.\*** papers (`data/raw/`, labelled in `data/labels/`);
+earlier artifacts also used **PLOS ONE** papers and **OneStopEnglish**. The
 five documents above come from Simple English Wikipedia, English Wikipedia, NeurIPS
 2017 proceedings, CVF open access (CVPR 2016) and ACL Anthology (NAACL 2019) — none of
 them appears in `data/raw/`, `data/labels/` or the OneStopEnglish export.
