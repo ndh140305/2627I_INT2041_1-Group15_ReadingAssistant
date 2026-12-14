@@ -286,3 +286,21 @@ def test_score_paragraphs_uses_document_median_of_prose_only() -> None:
     assert results[2]["is_prose"] is False
     assert results[2]["model_used"] == "fog"
     assert all(r["model_used"] == "fog" for r in results)
+
+
+def test_fog_score_agrees_with_fog_level() -> None:
+    """§4g: easy ⇒ score < 0.5, hard ⇒ score > 0.5, also on the Fog tier.
+
+    Regression: a linear map over FOG_BOUNDS put the "hard" boundary (Fog 16) at
+    score 0.26, so the reader showed "Khó · 0.28" (found running the app).
+    """
+    low, high = difficulty.FOG_BOUNDS
+    fogs = [low + i * (high - low) / 400 for i in range(401)]
+    for fog in fogs:
+        level, score = difficulty._fog_bucket(fog), difficulty.fog_score(fog)
+        assert level != "easy" or score < 0.5, (fog, level, score)
+        assert level != "hard" or score > 0.5, (fog, level, score)
+    scores = [difficulty.fog_score(f) for f in fogs]
+    assert scores == sorted(scores)  # still monotonic
+    assert difficulty.fog_score(difficulty.FOG_EASY_LT) == round(1 / 3, 4)
+    assert difficulty.fog_score(difficulty.FOG_MEDIUM_LT) == round(2 / 3, 4)
