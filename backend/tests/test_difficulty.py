@@ -61,3 +61,88 @@ def test_score_sign_matches_probability_difference() -> None:
     assert hard["intrinsic_score"] > 0.5 > easy["intrinsic_score"]
     assert hard["intrinsic_level"] == "hard"
     assert easy["intrinsic_level"] == "easy"
+
+
+# --- is_prose on real academic prose (B6.10) ----------------------------------
+# Sentences below are taken from the corpus PDFs (data/raw). Ordinary punctuation
+# such as citations, parentheses and commas must not make prose look like a table.
+
+REAL_PROSE = [
+    # doc07
+    "We find that the emergent misalignment effect is weak for the smaller Qwen3-4B "
+    "model; we therefore focus on GPT-OSS-20B (Table 3), which shows the effect clearly "
+    "across three seeds, and we report the mean and standard deviation of each run.",
+    # doc02, with an author-year citation
+    "Multiscale pose feedback. Following keypoint-based pose representations (Portela et "
+    "al., 2025), three noncollinear local keypoints are attached to the end-effector, and "
+    "their errors are expressed at two scales so that both large and small motions count.",
+    # doc04, numeric citations in brackets
+    "Channel estimators at a newly deployed base station usually start from 3GPP "
+    "stochastic channel models [1, 2], which describe no particular street; we ask whether "
+    "a prior pooled from many ray-traced cities [3]-[5] serves an unseen site better.",
+]
+
+
+def test_real_academic_prose_is_prose() -> None:
+    for text in REAL_PROSE:
+        assert difficulty.is_prose(text) is True, text
+
+
+def test_ordinary_punctuation_is_not_a_symbol() -> None:
+    assert difficulty.symbol_count("Hello, world (see [3]); it's 95% - done: “yes”.") == 0
+    assert difficulty.symbol_count("x = a + b ± c → ∑ θ") == 5  # = + ± → ∑ (θ is a letter)
+    assert difficulty.symbol_count("<|start|>{choice_A}") == 7  # < | | > { _ }
+
+
+def test_formula_and_code_heavy_text_is_not_prose() -> None:
+    formula = (
+        "Algorithm 1 Dykstra projection Require: u∗∶= (η∗, ρ∗, p∗), v∗, tol, nlin Ensure: "
+        "u=∶(η, ρ, p) satisfying (1b)-(1d) while ∥u − u∗∥ > tol do u ← P(u + v) end while"
+    )
+    template = (
+        "Base MCQ prompt template {question_stem} (A) {choice_A} (B) {choice_B} (C) "
+        "{choice_C} ... (K) {choice_K} Answer with a single letter <|start|>assistant"
+    )
+    assert difficulty.is_prose(formula) is False
+    assert difficulty.is_prose(template) is False
+
+
+def test_captions_are_not_prose() -> None:
+    captions = [
+        "Table 6: BOB optimized per-session held-out test parameters per subject (N). AR "
+        "Order (p), context duration (C), center frequency and bandwidth for every subject.",
+        "Figure 6: Theta benchmark performance across 20 participants. (A) Held-out phase "
+        "accuracy. Points represent participants and lines connect the same participant.",
+        "Fig. 3 ConvexAD robustness on low-photon and low-coherence BCDI. a BCDI data "
+        "centred on the Bragg peak, shown for several photon counts and coherence levels.",
+    ]
+    for caption in captions:
+        assert difficulty.is_prose(caption) is False, caption
+
+
+def test_sentence_starting_with_figure_reference_is_prose() -> None:
+    text = (
+        "Figure 3 shows that the pooled prior sits about 0.6 dB from a site-trained "
+        "estimator with no site measurements, which is about what the generic model "
+        "reaches only after fifty measurements at the new site."
+    )
+    assert difficulty.is_prose(text) is True
+
+
+def test_reference_entries_are_not_prose() -> None:
+    entries = [
+        "[54] Simonne, D., Hultquist, R., Zhao, J., Resta, A., Jossou, E.: X-ray irradiation "
+        "induced strain relaxation of dewetted nanoparticles. Journal of Applied Physics (2024)",
+        "[3] K. Black, N. Brown, D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai, L. Groom, "
+        "K. Hausman, B. Ichter, et al. A vision-language-action flow model for robot control.",
+    ]
+    for entry in entries:
+        assert difficulty.is_prose(entry) is False, entry
+
+
+def test_bracket_citation_at_start_of_sentence_is_prose() -> None:
+    text = (
+        "[12] showed that the same filter can be tuned per subject, and we follow that idea "
+        "here while keeping the evaluation protocol fixed across all of the compared methods."
+    )
+    assert difficulty.is_prose(text) is True
