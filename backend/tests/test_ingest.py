@@ -9,7 +9,7 @@ from __future__ import annotations
 import fitz
 import pytest
 
-from app.services.extract import extract_document
+from app.services.extract import _FOOTNOTE, extract_document
 from app.services.segment import segment_blocks
 
 PAGE_W, PAGE_H = 612, 792
@@ -229,3 +229,182 @@ def test_sentence_offsets_slice_paragraph_text(tmp_path) -> None:
         assert paragraph.text[sentence.char_start : sentence.char_end] == sentence.text
     starts = [s.char_start for s in paragraph.sentences]
     assert starts == sorted(starts)
+
+
+# --- Paragraphs that continue across a page or column break -----------------
+
+PAGE1_TAIL = [
+    "The first paragraph opens on page one and explains the setup of the",
+    "experiment in a few plain words, and then it keeps going until the",
+]
+PAGE2_HEAD = [
+    "bottom of the page, where it breaks and continues on the next page.",
+    "That is the end of the first paragraph here.",
+]
+
+
+def _flow_pdf(path, page1: list[list[str]], page2: list[list[str]], *, page_size=(612, 792)):
+    """Each page holds blocks of lines; page 1 blocks are packed to the page bottom."""
+    width, height = page_size
+    doc = fitz.open()
+    for index, blocks in enumerate((page1, page2)):
+        page = doc.new_page(width=width, height=height)
+        n_lines = sum(len(b) for b in blocks) + 2 * (len(blocks) - 1)
+        y = 0.88 * height - n_lines * LINE_STEP if index == 0 else 100
+        for block in blocks:
+            for line in block:
+                page.insert_text((72, y), line, fontsize=FONT)
+                y += LINE_STEP
+            y += 2 * LINE_STEP
+    doc.save(path)
+    doc.close()
+
+
+def test_paragraph_continues_across_page_break(tmp_path) -> None:
+    path = tmp_path / "flow.pdf"
+    _flow_pdf(path, [PAGE1_TAIL], [PAGE2_HEAD])
+    blocks = extract_document(path, max_pages=5).blocks
+    assert len(blocks) == 1
+    block = blocks[0]
+    assert block.text == " ".join(PAGE1_TAIL + PAGE2_HEAD)
+    assert block.page_no == 1
+    assert [part["page_no"] for part in block.parts] == [1, 2]
+    # Top-level bbox stays the first fragment, so existing overlays keep working.
+    first = block.parts[0]
+    assert block.bbox == (first["x0"], first["y0"], first["x1"], first["y1"])
+
+
+def test_finished_sentence_does_not_join_next_page(tmp_path) -> None:
+    path = tmp_path / "no_flow.pdf"
+    _flow_pdf(
+        path,
+        [["A complete paragraph on page one ends with a full stop here."]],
+        [["Another paragraph starts on page two with a capital letter."]],
+    )
+    blocks = extract_document(path, max_pages=5).blocks
+    assert len(blocks) == 2
+    assert all(len(block.parts) <= 1 for block in blocks)
+
+
+def test_capitalised_start_does_not_join_even_without_full_stop(tmp_path) -> None:
+    path = tmp_path / "heading.pdf"
+    _flow_pdf(
+        path,
+        [["The list of related methods includes the following kinds"]],
+        [["Results of the main study are reported in this section now."]],
+    )
+    assert len(extract_document(path, max_pages=5).blocks) == 2
+
+
+def test_hyphenated_word_is_rejoined_across_pages(tmp_path) -> None:
+    path = tmp_path / "hyphen.pdf"
+    _flow_pdf(
+        path,
+        [["Demonstrations in this study were collected through human teleopera-"]],
+        [["tion and later filtered by two of the authors."]],
+    )
+    blocks = extract_document(path, max_pages=5).blocks
+    assert len(blocks) == 1
+    assert "teleoperation and later" in blocks[0].text
+
+
+def test_caption_at_top_of_next_page_is_skipped(tmp_path) -> None:
+    path = tmp_path / "caption.pdf"
+    caption = "Figure 3: Accuracy of every model on the held-out test split."
+    _flow_pdf(path, [PAGE1_TAIL], [[caption], PAGE2_HEAD])
+    texts = [block.text for block in extract_document(path, max_pages=5).blocks]
+    assert texts == [" ".join(PAGE1_TAIL + PAGE2_HEAD), caption]
+
+
+def test_table_at_top_of_next_page_is_not_joined(tmp_path) -> None:
+    path = tmp_path / "table.pdf"
+    table = "acc 0.91 0.88 0.75 0.66 f1 0.90 0.87 0.70 0.61 (%) (%) n=40"
+    _flow_pdf(path, [PAGE1_TAIL], [[table]])
+    texts = [block.text for block in extract_document(path, max_pages=5).blocks]
+    assert texts == [" ".join(PAGE1_TAIL), table]
+
+
+def test_footnote_at_bottom_of_page_is_skipped(tmp_path) -> None:
+    path = tmp_path / "footnote.pdf"
+    # ASCII "*": the built-in Helvetica renders U+2217 as a middle dot.
+    footnote = "*Equal contribution. Correspondence to: someone@example.org"
+    _flow_pdf(path, [PAGE1_TAIL, [footnote]], [PAGE2_HEAD])
+    texts = [block.text for block in extract_document(path, max_pages=5).blocks]
+    assert texts == [" ".join(PAGE1_TAIL + PAGE2_HEAD), footnote]
+
+
+def test_paragraph_continues_from_left_to_right_column(tmp_path) -> None:
+    path = tmp_path / "columns_flow.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    left = [f"left column sentence part {i} keeps going on and" for i in range(14)]
+    right = [f"right column words carry the same paragraph on {i}" for i in range(14)]
+    right[-1] = "and the paragraph finally ends right here."
+    y = 100
+    for left_line, right_line in zip(left, right, strict=True):
+        page.insert_text((40, y), left_line, fontsize=8)
+        page.insert_text((PAGE_W / 2 + 20, y), right_line, fontsize=8)
+        y += 11
+    doc.save(path)
+    doc.close()
+
+    extracted = extract_document(path, max_pages=5)
+    assert extracted.is_single_column is False
+    assert len(extracted.blocks) == 1
+    block = extracted.blocks[0]
+    assert block.text.startswith("left column") and block.text.endswith("ends right here.")
+    left_part, right_part = block.parts
+    assert left_part["x1"] < PAGE_W / 2 < right_part["x0"]
+    assert left_part["page_no"] == right_part["page_no"] == 1
+
+
+def test_centered_page_number_under_text_is_dropped(tmp_path) -> None:
+    """doc06-style page number: below the text but above the margin band."""
+    path = tmp_path / "mid_number.pdf"
+    doc = fitz.open()
+    for n in (1, 2):
+        page = doc.new_page(width=PAGE_W, height=PAGE_H)
+        page.insert_text((72, 300), BODY.format(n=n), fontsize=FONT)
+        page.insert_text((PAGE_W / 2 - 3, 0.80 * PAGE_H), str(n), fontsize=FONT)
+    doc.save(path)
+    doc.close()
+    assert _texts(path) == [BODY.format(n=n) for n in (1, 2)]
+
+
+def test_segment_and_ingest_carry_bbox_parts(tmp_path) -> None:
+    from app.services.ingest import _bbox_dict
+
+    path = tmp_path / "flow.pdf"
+    _flow_pdf(path, [PAGE1_TAIL], [PAGE2_HEAD])
+    paragraph = segment_blocks(extract_document(path, max_pages=5).blocks)[0]
+    bbox = _bbox_dict(paragraph)
+    assert bbox["page_no"] == 1
+    assert [part["page_no"] for part in bbox["parts"]] == [1, 2]
+    for key in ("x0", "y0", "x1", "y1"):
+        assert bbox[key] == bbox["parts"][0][key]
+
+
+def test_single_fragment_bbox_has_no_parts_key(tmp_path) -> None:
+    from app.services.ingest import _bbox_dict
+
+    path = tmp_path / "one_paragraph.pdf"
+    _single_paragraph_pdf(path)
+    paragraph = segment_blocks(extract_document(path, max_pages=5).blocks)[0]
+    assert "parts" not in _bbox_dict(paragraph)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "∗Corresponding author: tomov2@llnl.gov",  # doc05
+        "1Correspondence to: luxihe@princeton.edu, pj20@illinois.edu.",  # doc07
+        "†Work done while at the lab.",
+    ],
+)
+def test_footnote_markers_from_real_papers(text) -> None:
+    assert _FOOTNOTE.match(text)
+
+
+@pytest.mark.parametrize("text", ["In 2020 the method", "the 3 models", "A model"])
+def test_body_text_is_not_a_footnote(text) -> None:
+    assert not _FOOTNOTE.match(text)

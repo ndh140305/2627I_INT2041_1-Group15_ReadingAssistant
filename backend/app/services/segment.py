@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
 
@@ -61,6 +61,8 @@ class ParagraphSpan:
     bbox: tuple[float, float, float, float] | None = None
     page_width: float = 0.0
     page_height: float = 0.0
+    # every fragment when the paragraph continues across a page/column break
+    parts: list[dict] = field(default_factory=list)
 
 
 _nlp = None
@@ -169,6 +171,7 @@ def segment_blocks(blocks) -> list[ParagraphSpan]:
                 bbox=getattr(block, "bbox", None),
                 page_width=getattr(block, "page_width", 0.0) or 0.0,
                 page_height=getattr(block, "page_height", 0.0) or 0.0,
+                parts=list(getattr(block, "parts", None) or []),
             )
         )
         doc_offset = end

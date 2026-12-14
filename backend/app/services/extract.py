@@ -16,11 +16,22 @@ class PdfValidationError(Exception):
 
 @dataclass
 class TextBlock:
+    """One paragraph in reading order.
+
+    ``page_no``/``bbox`` describe the first fragment. A paragraph that continues
+    across a page or column break also lists every fragment in ``parts`` (empty
+    for a single-fragment paragraph).
+    """
+
     text: str
     page_no: int
     bbox: tuple[float, float, float, float]
     page_width: float = 0.0
     page_height: float = 0.0
+    parts: list[dict] = field(default_factory=list)
+    # (page_no, band, column): blocks with different flow keys are separated by a
+    # page or column break, the only place a paragraph may continue.
+    flow: tuple[int, int, int] = (0, 0, 0)
 
 
 @dataclass
@@ -173,6 +184,127 @@ def _is_page_furniture(line: _Line, page_height: float, repeated: set[str]) -> b
     return bool(_PAGE_NUMBER.match(text)) or _signature(text) in repeated
 
 
+PAGE_NUMBER_CENTER_TOLERANCE = 0.10
+
+
+def _is_bottom_page_number(line: _Line, lines: list[_Line], width: float) -> bool:
+    """A page number printed under the text block but above the margin band (doc06)."""
+    if not re.fullmatch(r"\d{1,4}", line.text.strip()):
+        return False
+    centre = (line.x0 + line.x1) / 2
+    if abs(centre - width / 2) > PAGE_NUMBER_CENTER_TOLERANCE * width:
+        return False
+    return all(other is line or other.y1 <= line.y0 for other in lines)
+
+
+# --- Paragraphs continuing across a page or column break --------------------
+
+_SENTENCE_END = re.compile(r"[.!?:][\"'”’)\]]*$")
+_CAPTION = re.compile(r"^(?:fig(?:ure)?|table|algorithm|listing)\.?\s*[A-Z]?\d+", re.IGNORECASE)
+_FOOTNOTE = re.compile(r"^(?:[*∗†‡§¶]|\d{1,2}(?=[A-Z]))")
+MAX_SKIPPED_BLOCKS = 2
+
+
+def _looks_like_prose(text: str, min_words: int) -> bool:
+    """Cheap prose test for a fragment (tables/formulas are digit/symbol heavy)."""
+    sample = text[:200]
+    if len(sample.split()) < min_words:
+        return False
+    letters = sum(ch.isalpha() for ch in sample)
+    digits = sum(ch.isdigit() for ch in sample)
+    return letters / len(sample) >= 0.65 and digits / len(sample) <= 0.10
+
+
+def _tail_index(blocks: list[TextBlock]) -> int | None:
+    """Last block of a flow segment that could be cut off, skipping footnotes/captions."""
+    for skipped, index in enumerate(range(len(blocks) - 1, -1, -1)):
+        if skipped > MAX_SKIPPED_BLOCKS:
+            break
+        text = blocks[index].text
+        if _FOOTNOTE.match(text) or _CAPTION.match(text) or not _looks_like_prose(text, 3):
+            continue
+        return index
+    return None
+
+
+def _head_index(blocks: list[TextBlock]) -> int | None:
+    """First block of a flow segment that could continue, skipping captions/tables."""
+    for skipped, block in enumerate(blocks):
+        if skipped > MAX_SKIPPED_BLOCKS:
+            break
+        if _CAPTION.match(block.text) or not _looks_like_prose(block.text, 3):
+            continue
+        return skipped
+    return None
+
+
+def _continues(before: str, after: str) -> bool:
+    return (
+        not _SENTENCE_END.search(before)
+        and _looks_like_prose(before[-200:], 6)
+        and after[:1].islower()
+    )
+
+
+def _fragment(block: TextBlock) -> dict:
+    x0, y0, x1, y1 = block.bbox
+    return {
+        "page_no": block.page_no,
+        "x0": x0,
+        "y0": y0,
+        "x1": x1,
+        "y1": y1,
+        "page_width": block.page_width or None,
+        "page_height": block.page_height or None,
+    }
+
+
+def _merge_blocks(first: TextBlock, second: TextBlock) -> TextBlock:
+    if first.text.endswith("-"):
+        text = first.text[:-1] + second.text
+    else:
+        text = first.text + " " + second.text
+    return TextBlock(
+        text=text,
+        page_no=first.page_no,
+        bbox=first.bbox,
+        page_width=first.page_width,
+        page_height=first.page_height,
+        parts=(first.parts or [_fragment(first)]) + (second.parts or [_fragment(second)]),
+        flow=first.flow,
+    )
+
+
+def _join_continuations(blocks: list[TextBlock]) -> list[TextBlock]:
+    """Re-join a paragraph cut by a page or column break.
+
+    Only the edges of consecutive flow segments are considered. The cut paragraph
+    must end mid-sentence and the continuation must start in lower case; up to
+    two footnotes (before the break) and captions/tables (after it) are skipped.
+    """
+    segments: list[list[TextBlock]] = []
+    for block in blocks:
+        if segments and segments[-1][-1].flow == block.flow:
+            segments[-1].append(block)
+        else:
+            segments.append([block])
+
+    previous: list[TextBlock] | None = None
+    for segment in segments:
+        if previous is not None:
+            a_index = _tail_index(previous)
+            b_index = _head_index(segment)
+            if (
+                a_index is not None
+                and b_index is not None
+                and _continues(previous[a_index].text, segment[b_index].text)
+            ):
+                previous[a_index] = _merge_blocks(previous[a_index], segment.pop(b_index))
+        if segment:
+            previous = segment
+    return [block for segment in segments for block in segment]
+
+
 def _detect_gutter(words: list[tuple], width: float) -> float | None:
     """Return the x-centre of a vertical text-free gutter, or None for single column.
 
@@ -265,11 +397,13 @@ def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
                 round(max(line.x1 for line in current), 2),
                 round(max(line.y1 for line in current), 2),
             )
+            first = current[0]
             blocks.append(
                 TextBlock(
                     text=merged,
                     page_no=0,  # filled by caller
                     bbox=bbox,
+                    flow=(0, first.band, first.column),  # page filled by caller
                 )
             )
         current.clear()
@@ -319,6 +453,11 @@ def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
                 if _is_page_furniture(line, page_height, repeated)
             }
             lines = [line for line in raw_lines if (line.block, line.line) not in dropped]
+            if lines:
+                lowest = max(lines, key=lambda line: line.y1)
+                if len(lines) > 1 and _is_bottom_page_number(lowest, lines, width):
+                    dropped.add((lowest.block, lowest.line))
+                    lines.remove(lowest)
             words = [w for w in raw_words if (w[5], w[6]) not in dropped]
             if not lines:
                 continue
@@ -332,11 +471,13 @@ def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
                 block.page_no = page_index + 1
                 block.page_width = width
                 block.page_height = page_height
+                block.flow = (page_index + 1, *block.flow[1:])
                 all_blocks.append(block)
 
         if not any_text or not any(block.text for block in all_blocks):
             raise PdfValidationError("PDF không có lớp văn bản (có thể là bản scan)")
 
+        all_blocks = _join_continuations(all_blocks)
         return ExtractedDocument(
             num_pages=num_pages, is_single_column=not any_two_column, blocks=all_blocks
         )
