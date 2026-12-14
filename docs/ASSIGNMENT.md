@@ -21,10 +21,10 @@
 | A1 | Migration `0002`: `users`, `refresh_tokens`, `ingest_jobs`; bỏ `learners`; `sessions.user_id`; documents ownership | `alembic upgrade head` chạy; khớp DATA_CONTRACT v3 | 1 | ✅ |
 | A2 | Auth API: register/login/refresh(rotate)/logout/me | Test auth xanh; refresh cũ bị thu hồi | 1 | ✅ |
 | A3 | Ownership dependency + 404 (không 403) | User B đọc tài liệu A → 404; `require_admin` | 1 | ✅ |
-| A4 | Documents API: upload/list/get/delete/status/paragraphs | Upload PDF tạo job; list chỉ của mình + public | 2 | ✅ |
+| A4 | Documents API: upload/list/get/delete/status/paragraphs | Upload PDF tạo job; list chỉ của mình + public | 2 | ⬜ PARTIAL |
 | A5 | Docker db/backend/frontend (nginx) + volume + CI | `docker compose up` chạy full stack; CI xanh | 2 | ✅ |
 | A6 | UI `AuthProvider` + Login/Register/Library/UploadStatus | Đăng ký → login → upload → theo dõi tiến trình | 2 | ✅ |
-| A7 | Rate limit: login 5/phút/IP, upload 10/giờ/user | Vượt hạn → 429; có test | 5 | ✅ |
+| A7 | Rate limit: login 5/phút/IP, upload 10/giờ/user | Vượt hạn → 429; có test | 5 | ⬜ PARTIAL |
 | A8 | Audit log bảo mật + không lộ `password_hash`/`token_hash` | Test + log sự kiện auth | 5 | ✅ |
 | A9 | E2E Playwright toàn luồng | Login → upload → đọc → quiz → dashboard xanh | 5 | ⬜ PARTIAL |
 

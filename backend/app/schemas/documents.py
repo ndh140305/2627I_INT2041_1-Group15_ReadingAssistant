@@ -36,6 +36,8 @@ class JobStatusOut(BaseModel):
     error: str | None
     attempts: int
 
+    model_config = {"from_attributes": True}
+
 
 class ParagraphOut(BaseModel):
     id: UUID
@@ -44,3 +46,5 @@ class ParagraphOut(BaseModel):
     text: str
     intrinsic_score: float | None
     intrinsic_level: str | None
+
+    model_config = {"from_attributes": True}

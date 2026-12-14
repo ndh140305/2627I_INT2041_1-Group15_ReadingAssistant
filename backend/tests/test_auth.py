@@ -3,7 +3,7 @@ import uuid
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models import Document, DocumentVisibility, User
+from app.models import Document, DocumentVisibility, IngestJob, JobStatus, User
 
 
 def register(client: TestClient, email: str, password: str = "password123") -> dict:
@@ -95,3 +95,43 @@ def test_document_owner_404(client: TestClient, db_session: Session) -> None:
         headers={"Authorization": f"Bearer {access}"},
     )
     assert forbidden.status_code == 404
+
+
+def test_document_status_from_job(client: TestClient, db_session: Session) -> None:
+    owner = register(client, "status-owner@example.com")
+    owner_row = db_session.get(User, uuid.UUID(owner["id"]))
+    assert owner_row is not None
+
+    document = Document(
+        owner_id=owner_row.id,
+        title="Status document",
+        visibility=DocumentVisibility.private,
+        status="pending",
+    )
+    db_session.add(document)
+    db_session.flush()
+    job = IngestJob(
+        document_id=document.id,
+        user_id=owner_row.id,
+        status=JobStatus.queued,
+        stage="queued",
+        progress=0,
+        attempts=0,
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "status-owner@example.com", "password": "password123"},
+    )
+    assert login.status_code == 200
+    access = login.json()["access_token"]
+
+    response = client.get(
+        f"/api/documents/{document.id}/status",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "queued"
+    assert response.json()["stage"] == "queued"
