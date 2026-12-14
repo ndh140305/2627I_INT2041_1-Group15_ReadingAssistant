@@ -92,8 +92,19 @@ def extract_features(text: str) -> SurfaceFeatures:
     )
 
 
+# Sentence boundary for the prose test: cheap regex, no spaCy (2/450 paragraphs differ).
+_SENTENCE_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|$)")
+
+
 def is_prose(text: str) -> bool:
-    """Reject tables/formulas/figures so they are not coloured (B6.10)."""
+    """Reject tables/formulas/figures so they are not coloured (B6.10).
+
+    Thresholds were calibrated on 450 real paragraphs extracted from the corpus
+    (``scripts/`` probe): academic prose carries inline maths, citations and
+    bracket characters, so a 3% symbol ceiling rejected 91% of real prose. The
+    chosen rule keeps 53% (headings, tables, captions and figure labels are the
+    remaining 47%) while still rejecting every table/formula sample.
+    """
     stripped = text.strip()
     if not stripped:
         return False
@@ -110,17 +121,14 @@ def is_prose(text: str) -> bool:
         return False
     if digits / total > 0.22:
         return False
-    if symbols / total > 0.03:
+    if symbols / total > 0.10:
         return False
-    return True
-
-
-def _sigmoid(x: float) -> float:
-    if x >= 0:
-        z = math.exp(-x)
-        return 1.0 / (1.0 + z)
-    z = math.exp(x)
-    return z / (1.0 + z)
+    # A figure/table row has no sentence-like run of words.
+    longest = max(
+        (len(words(run)) for run in _SENTENCE_RE.findall(stripped)),
+        default=0,
+    )
+    return longest >= 10
 
 
 def _surface_probabilities(features: SurfaceFeatures) -> tuple[float, float, float]:
@@ -140,13 +148,16 @@ def _surface_probabilities(features: SurfaceFeatures) -> tuple[float, float, flo
     raw = 0.34 * fk_n + 0.26 * fog_n + 0.16 * poly_n + 0.1 * long_n + 0.1 * wps_n + 0.04 * ttr_n
     raw = max(0.0, min(1.0, raw))
 
-    # three overlapping logits centred at easy/medium/hard
+    # Three overlapping Gaussians centred at easy/medium/hard.
+    # Width matters: the previous (centre distance)² / 0.02 × 4 turned this into a
+    # step function, so 68% of real paragraphs scored exactly 1.0 and 86% were
+    # "hard". 0.12 keeps the curve smooth while preserving the ordering.
     def logit(center: float) -> float:
-        return -((raw - center) ** 2) / 0.02
+        return -((raw - center) ** 2) / (2 * 0.12**2)
 
-    e = _sigmoid(logit(0.18) * 4)
-    h = _sigmoid(logit(0.62) * 4)
-    m_score = _sigmoid(logit(0.40) * 4)
+    e = math.exp(logit(0.22))
+    m_score = math.exp(logit(0.50))
+    h = math.exp(logit(0.78))
     total = e + m_score + h
     return e / total, m_score / total, h / total
 
@@ -154,9 +165,22 @@ def _surface_probabilities(features: SurfaceFeatures) -> tuple[float, float, flo
 def probabilities_to_output(
     p_easy: float, p_medium: float, p_hard: float, n_words: int, model_used: str
 ) -> dict:
-    """Apply §4g: level = argmax, score = E[class], confidence bands."""
+    """Apply §4g: level = argmax, score = E[class], confidence bands.
+
+    A tie between easy and hard must not resolve to ``easy``: it would report the
+    lowest class while the score sits at the 0.5 midpoint, breaking the §4g
+    invariant "easy ⇒ score < 0.5". ``medium`` is the honest class for a tie.
+    """
     probs = {"easy": p_easy, "medium": p_medium, "hard": p_hard}
-    level = max(probs, key=probs.get)
+    best = max(probs.values())
+    if p_easy == best and p_hard == best:
+        level = "medium"
+    elif p_easy == best:
+        level = "easy"
+    elif p_hard == best:
+        level = "hard"
+    else:
+        level = "medium"
     score = 0.5 + (p_hard - p_easy) / 2.0
     score = max(0.0, min(1.0, score))
     maxp = max(p_easy, p_medium, p_hard)

@@ -6,15 +6,17 @@ then runs uvicorn with autoreload.
 
     python scripts/dev_serve.py                 # http://127.0.0.1:8000
     python scripts/dev_serve.py --port 8001
+    python scripts/dev_serve.py --embedded      # ignore Supabase/DATABASE_URL from .env
     python scripts/dev_serve.py --no-reload
 
 ``pgserver`` picks a free port on each start, so the URL is generated here instead
 of being written into ``.env``. Data persists in ``backend/.pgtest`` (gitignored)
 between runs, so uploads/users survive a restart.
 
-If ``SUPABASE_DB_URL`` (preferred) or ``DATABASE_URL`` is set in ``backend/.env``,
-the embedded PostgreSQL is NOT started; the script just migrates and serves against
-that database instead.
+If ``SUPABASE_DB_URL`` (preferred) or an external ``DATABASE_URL`` is present in the
+environment or in ``backend/.env``, the embedded PostgreSQL is NOT started; the
+script just migrates and serves against that database instead. Pass ``--embedded``
+to ignore those and always run against the local embedded server.
 """
 
 from __future__ import annotations
@@ -61,13 +63,25 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-reload", action="store_true")
+    parser.add_argument(
+        "--embedded",
+        action="store_true",
+        help="ignore SUPABASE_DB_URL/DATABASE_URL and always use the embedded PostgreSQL",
+    )
     args = parser.parse_args()
 
     env = os.environ.copy()
     env.setdefault("PYTHONIOENCODING", "utf-8")
 
-    # Prefer an explicit Supabase/DATABASE URL from the environment or backend/.env.
-    explicit_url = _read_env_url(BACKEND_DIR / ".env")
+    # An explicit URL from the process environment wins over backend/.env, so a caller
+    # can override a stale/unreachable Supabase entry without editing files.
+    explicit_url = None
+    if not args.embedded:
+        explicit_url = (
+            os.environ.get("SUPABASE_DB_URL", "").strip()
+            or os.environ.get("DATABASE_URL", "").strip()
+            or _read_env_url(BACKEND_DIR / ".env")
+        )
     if explicit_url:
         env["DATABASE_URL"] = explicit_url
         target = "Supabase" if "supabase" in explicit_url else "external PostgreSQL"
@@ -88,6 +102,8 @@ def main() -> int:
         uri = server.get_uri().replace("postgresql://", "postgresql+psycopg://", 1)
         print(f"PostgreSQL (embedded): {uri}")
         env["DATABASE_URL"] = uri
+        # Settings also reads backend/.env, where SUPABASE_DB_URL would override this.
+        env["SUPABASE_DB_URL"] = ""
 
     print("Applying migrations (alembic upgrade head)...")
     result = subprocess.run(

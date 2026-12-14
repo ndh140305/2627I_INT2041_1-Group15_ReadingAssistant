@@ -18,7 +18,9 @@ from pathlib import Path
 
 import pgserver
 
-DATA_DIR = Path(__file__).resolve().parent.parent / ".pgtest"
+DATA_DIR = Path(
+    os.environ.get("PGDATA_DIR", Path(__file__).resolve().parent.parent / ".pgtest-test")
+)
 
 
 def main() -> int:

@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     storage_root: Path = DEFAULT_STORAGE_ROOT
     job_timeout_minutes: int = 30
 
+    # demo documents auto-provisioned for every user (data/seed)
+    seed_enabled: bool = True
+    seed_dir: Path = DEFAULT_STORAGE_ROOT.parent / "seed"
+
     # content generation
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash"
