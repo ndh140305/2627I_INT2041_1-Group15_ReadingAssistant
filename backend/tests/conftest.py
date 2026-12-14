@@ -22,13 +22,12 @@ os.environ["SUPABASE_DB_URL"] = " "
 # never be sent back, so force plain cookies for the suite.
 os.environ["COOKIE_SECURE"] = "false"
 
-from app.db import Base, get_db  # noqa: E402
-from app.main import app  # noqa: E402
-
 # Hermetic tests: never call the real Gemini API. Empty/absent env would still fall
 # back to a developer's .env key, so force the client off directly (tests use CPU
 # fallback, which is deterministic and network-free).
 from app.config import settings as _settings  # noqa: E402
+from app.db import Base, get_db  # noqa: E402
+from app.main import app  # noqa: E402
 from app.services import generate as _generate  # noqa: E402
 
 _settings.gemini_api_key = None
