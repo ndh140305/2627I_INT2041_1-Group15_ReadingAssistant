@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import * as contentsApi from '../api/contents'
 import type { Content } from '../api/contents'
+import { once } from '../lib/inflight'
 
 type Props = {
   sessionId: string
@@ -40,10 +41,14 @@ export default function SupportPanel({ sessionId, paragraphId, onClose, onCitati
     setFeedbackGiven(null)
     ;(async () => {
       try {
-        await contentsApi.createSuggestion(sessionId, paragraphId, step).then((s) => {
+        await once(`suggestion:${sessionId}:${paragraphId}:${step}`, () =>
+          contentsApi.createSuggestion(sessionId, paragraphId, step),
+        ).then((s) => {
           if (active) setSuggestionId(s.id)
         })
-        const all = await contentsApi.ensureParagraphContents(paragraphId, { contentType: step })
+        const all = await once(`contents:${paragraphId}:${step}`, () =>
+          contentsApi.ensureParagraphContents(paragraphId, { contentType: step }),
+        )
         if (!active) return
         const match = all.find((c) => c.type === step) || null
         setContent(match)

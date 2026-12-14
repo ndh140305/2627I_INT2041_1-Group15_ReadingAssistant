@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import * as learningApi from '../api/learning'
 import type { Quiz, QuizAnswer } from '../api/learning'
+import { once } from '../lib/inflight'
 
 type Props = {
   sessionId: string
@@ -24,7 +25,9 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
     setAnswer('')
     setMatching({})
     try {
-      const created = await learningApi.createQuiz(sessionId, paragraphId, roundNo)
+      const created = await once(`quiz:${sessionId}:${paragraphId}:${roundNo}`, () =>
+        learningApi.createQuiz(sessionId, paragraphId, roundNo),
+      )
       setQuiz(created)
     } catch (err) {
       setError((err as { detail?: string }).detail || 'Không tạo được câu hỏi')
