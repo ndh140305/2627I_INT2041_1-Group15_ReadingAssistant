@@ -48,6 +48,10 @@ export function createSession(documentId: string, adaptiveEnabled: boolean) {
   })
 }
 
+export function getSession(sessionId: string) {
+  return apiRequest<ReadingSession>(`/api/sessions/${sessionId}`)
+}
+
 export function listSessions(limit = 20) {
   return apiRequest<ReadingSession[]>(`/api/sessions?limit=${limit}`)
 }
