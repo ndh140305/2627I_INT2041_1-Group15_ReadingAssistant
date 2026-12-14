@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -22,10 +23,10 @@ from app.models import (
     Sentence,
     User,
 )
-from app.services import difficulty_model
+from app.services import difficulty, difficulty_model
 from app.services.extract import extract_document
 from app.services.generate import generate_batch
-from app.services.segment import segment_blocks
+from app.services.segment import ParagraphSpan, segment_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,31 @@ def _clear_derived(db: Session, document_id: UUID) -> None:
     db.commit()
 
 
+def select_paragraphs(
+    paragraphs: list[ParagraphSpan],
+    limit: int,
+    *,
+    is_prose: Callable[[str], bool] = difficulty.is_prose,
+) -> tuple[list[ParagraphSpan], int]:
+    """Apply the MAX_PARAGRAPHS cap without cutting body text first.
+
+    Prose paragraphs are kept first (the earliest ones if even they exceed the
+    limit); the remaining slots go to the earliest non-prose blocks (headings,
+    captions, figure labels). Reading order is preserved. Returns the kept
+    paragraphs and how many were dropped.
+    """
+    if len(paragraphs) <= limit:
+        return list(paragraphs), 0
+    prose = [i for i, p in enumerate(paragraphs) if is_prose(p.text)]
+    keep = set(prose[:limit])
+    for index in range(len(paragraphs)):
+        if len(keep) >= limit:
+            break
+        keep.add(index)
+    kept = [p for i, p in enumerate(paragraphs) if i in keep]
+    return kept, len(paragraphs) - len(kept)
+
+
 def run_ingest(job_id: UUID) -> None:
     """Synchronous ingest worker (runs on BackgroundTasks threadpool).
 
@@ -105,11 +131,9 @@ def run_ingest(job_id: UUID) -> None:
         _update_job(db, job, stage="segment", progress=25)
 
         # 2. segment
-        paragraphs = segment_blocks(extracted.blocks)
-        truncated = False
-        if len(paragraphs) > settings.max_paragraphs:
-            paragraphs = paragraphs[: settings.max_paragraphs]
-            truncated = True
+        paragraphs, dropped = select_paragraphs(
+            segment_blocks(extracted.blocks), settings.max_paragraphs
+        )
 
         document.num_pages = extracted.num_pages
         document.is_single_column = extracted.is_single_column
@@ -190,7 +214,12 @@ def run_ingest(job_id: UUID) -> None:
 
         document.status = DocumentStatus.ready
         job.finished_at = datetime.now(UTC)
-        warning = "Đã cắt bớt số đoạn vượt giới hạn" if truncated else None
+        warning = (
+            f"Đã bỏ {dropped} đoạn vượt giới hạn {settings.max_paragraphs} "
+            "(ưu tiên bỏ đoạn không phải văn xuôi)"
+            if dropped
+            else None
+        )
         _update_job(db, job, stage="ready", progress=100, status=JobStatus.ready, error=warning)
     except Exception as exc:  # noqa: BLE001 - record failure, allow retry
         logger.exception("ingest failed for job %s", job_id)
