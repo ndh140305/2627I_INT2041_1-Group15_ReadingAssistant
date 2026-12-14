@@ -843,3 +843,58 @@ def test_concurrent_duplicate_upload_returns_existing_document(client, monkeypat
     body = response.json()
     assert body["deduplicated"] is True
     assert body["document_id"] == winner["id"]
+
+
+# --- B2: page limit is checked synchronously at upload --------------------------
+
+
+def _post_pdf(client, token: str, data: bytes):
+    from tests.conftest import auth_headers
+    from tests.helpers import pdf_upload
+
+    return client.post(
+        "/api/documents", headers=auth_headers(token), files=pdf_upload(data), data={"title": "p"}
+    )
+
+
+def _stored_rows(db) -> tuple[int, int]:
+    from sqlalchemy import func, select
+
+    from app.models import Document, IngestJob
+
+    db.expire_all()
+    return (
+        db.scalar(select(func.count(Document.id))),
+        db.scalar(select(func.count(IngestJob.id))),
+    )
+
+
+def test_pdf_over_max_pages_is_rejected_without_job(client, db, tmp_path, monkeypatch) -> None:
+    from tests.conftest import register
+    from tests.helpers import make_pdf
+
+    from app.config import settings
+
+    assert settings.max_pages == 100  # DoD: > 100 pages -> 422
+    monkeypatch.setattr(settings, "storage_root", tmp_path / "uploads")
+    token = register(client, "toolong@example.com")["access_token"]
+
+    response = _post_pdf(client, token, make_pdf(pages=101))
+
+    assert response.status_code == 422
+    assert "100" in response.json()["detail"]
+    assert _stored_rows(db) == (0, 0)  # no document, no job
+    assert not list((tmp_path / "uploads").rglob("*.pdf"))  # stored file removed
+
+
+def test_pdf_at_max_pages_is_accepted(client, db, monkeypatch) -> None:
+    from tests.conftest import register
+    from tests.helpers import make_pdf
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_pages", 3)
+    token = register(client, "limit@example.com")["access_token"]
+    assert _post_pdf(client, token, make_pdf(pages=3)).status_code == 201
+    assert _post_pdf(client, token, make_pdf(pages=4)).status_code == 422
+    assert _stored_rows(db) == (1, 1)
