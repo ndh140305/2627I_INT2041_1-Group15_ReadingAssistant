@@ -40,8 +40,9 @@ def test_segment_carries_page_and_bbox_from_blocks() -> None:
     assert paragraphs[1].bbox == (5, 6, 7, 8)
 
 
-def test_heuristic_backend_label_without_artifact(monkeypatch, tmp_path) -> None:
-    """FIX-10: no trained artifact -> the honest label is 'heuristic'."""
+def test_fog_backend_label_without_artifact(monkeypatch, tmp_path) -> None:
+    """No trained artifact and no encoder -> Fog fallback, labelled within the
+    D-29 enum {deberta+lr, surface+lr, fog} (plan B6.11)."""
     monkeypatch.setattr(
         "app.services.difficulty_model.settings.difficulty_calibration_dir", tmp_path
     )
@@ -52,6 +53,7 @@ def test_heuristic_backend_label_without_artifact(monkeypatch, tmp_path) -> None
         "when working through a dense academic paragraph about reading behaviour."
     )
     result = difficulty_model.score_paragraph(text)
-    assert result["model_used"] == "heuristic"
-    assert difficulty_model.active_backend() == "heuristic"
+    assert result["model_used"] == "fog"
+    assert result["intrinsic_confidence"] == "low"
+    assert difficulty_model.active_backend() == "fog"
     difficulty_model.reset_for_tests()

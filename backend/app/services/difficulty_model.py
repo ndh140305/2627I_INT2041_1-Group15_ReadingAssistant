@@ -70,14 +70,14 @@ def _ensure_loaded() -> None:
             _state["lr"] = artifact
             _state["encoder"] = encoder
         else:
-            # No usable trained artifact: the heuristics in difficulty.py are used.
-            _state["backend"] = "heuristic"
+            # No usable trained artifact: Fog fallback (plan B6.11).
+            _state["backend"] = "fog"
         _state["loaded"] = True
 
 
 def active_backend() -> str:
     _ensure_loaded()
-    return _state["backend"] or "heuristic"
+    return _state["backend"] or "fog"
 
 
 def _embed(text: str) -> list[float] | None:
@@ -143,7 +143,8 @@ def _predict_with_lr(text: str) -> dict | None:
         return None
 
 
-def score_paragraph(text: str) -> dict:
+def score_paragraph(text: str, document_fog: float | None = None) -> dict:
+    """Score one paragraph; ``document_fog`` is only used by the Fog fallback."""
     _ensure_loaded()
     if not difficulty.is_prose(text):
         return {
@@ -151,20 +152,20 @@ def score_paragraph(text: str) -> dict:
             "intrinsic_score": None,
             "intrinsic_level": None,
             "intrinsic_confidence": "na",
-            "model_used": _state["backend"] or "heuristic",
+            "model_used": _state["backend"] or "fog",
         }
     result = _predict_with_lr(text)
     if result is not None:
         result["is_prose"] = True
         return result
-    # tier 2: surface heuristic
-    result = difficulty.score_paragraph(text)
-    result["is_prose"] = True
-    return result
+    # last tier: Fog (also when an LR prediction fails for this paragraph)
+    return difficulty.score_paragraph(text, document_fog)
 
 
 def score_paragraphs(texts: list[str]) -> list[dict]:
-    return [score_paragraph(t) for t in texts]
+    _ensure_loaded()
+    doc_fog = difficulty.document_fog(texts) if _state["lr"] is None else None
+    return [score_paragraph(t, doc_fog) for t in texts]
 
 
 def reset_for_tests() -> None:
