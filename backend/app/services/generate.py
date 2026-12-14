@@ -330,8 +330,9 @@ def _persist(
         )
     is_valid = ok and bool(resolved)
 
+    paragraph_id = paragraph.id
     content = Content(
-        paragraph_id=paragraph.id,
+        paragraph_id=paragraph_id,
         type=generated.type,
         payload=generated.payload,
         citation=resolved[0]["quote"] if resolved else None,
@@ -340,14 +341,17 @@ def _persist(
         model=generated.model,
         prompt_version="v1",
     )
-    db.add(content)
+    # Add inside the savepoint: added before it, the row is flushed while the
+    # savepoint is being opened, so a concurrent request's row (same paragraph and
+    # type) raised outside this try and poisoned the whole session (HTTP 500).
     try:
         with db.begin_nested():
+            db.add(content)
             db.flush()
     except IntegrityError:
         existing = db.scalar(
             select(Content).where(
-                Content.paragraph_id == paragraph.id,
+                Content.paragraph_id == paragraph_id,
                 Content.type == generated.type,
                 Content.is_valid.is_(True),
             )
