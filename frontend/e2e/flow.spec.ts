@@ -11,7 +11,7 @@ test('register, upload, read and view dashboard', async ({ page }) => {
 
   await page.goto('/register')
   await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Mật khẩu (ít nhất 8 ký tự)').fill(password)
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Tạo tài khoản' }).click()
 
   await expect(page).toHaveURL(/\/library/)
@@ -37,7 +37,7 @@ test('register, upload, read and view dashboard', async ({ page }) => {
 
   await page.getByRole('link', { name: '← Quay lại' }).click()
   await expect(page).toHaveURL(/\/library/)
-  await page.getByRole('link', { name: 'Dashboard' }).click()
+  await page.getByRole('link', { name: 'Tiến độ' }).click()
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
 })
 
