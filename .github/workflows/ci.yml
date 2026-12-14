@@ -54,11 +54,18 @@ jobs:
           alembic upgrade head
       - name: Test
         run: pytest
+      # B8.4: the gate runs once the human labels (D-17: 400 paragraphs, two
+      # annotators) are committed. Until then it is skipped with a visible
+      # warning instead of failing every pull request on a missing file.
       - name: Difficulty F1 gate (macro-F1 >= 0.65, D-05/D-18)
+        if: hashFiles('data/labels/labels_human.csv') != ''
         run: |
           python scripts/eval_f1.py \
-            --labels ../data/labels/labels_consensus_text.csv \
+            --labels ../data/labels/labels_human.csv \
             --split test
+      - name: Difficulty F1 gate skipped (no human labels yet)
+        if: hashFiles('data/labels/labels_human.csv') == ''
+        run: echo "::warning title=F1 gate skipped::data/labels/labels_human.csv is missing (B8 labels not committed yet)"
 
   frontend:
     runs-on: ubuntu-latest
