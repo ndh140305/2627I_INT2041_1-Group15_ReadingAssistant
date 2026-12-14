@@ -1,10 +1,13 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import fitz  # PyMuPDF
+
+# Minimum width (px) of a text-free centre band to call it a column gutter.
+GUTTER_MIN_PX = 6
 
 
 class PdfValidationError(Exception):
@@ -54,7 +57,7 @@ def _open_readable(path: str | Path):
     doc = fitz.open(path)
     if doc.is_encrypted and not doc.authenticate(""):
         doc.close()
-        raise PdfValidationError("PDF được mã hoá (encrypted)")
+        raise PdfValidationError("PDF ﾄ柁ｰ盻｣c mﾃ｣ hoﾃ｡ (encrypted)")
     return doc
 
 
@@ -63,12 +66,12 @@ def inspect_pdf(path: str | Path) -> dict:
     with _open_readable(path) as doc:
         num_pages = doc.page_count
         if num_pages == 0:
-            raise PdfValidationError("PDF không có trang nào")
+            raise PdfValidationError("PDF khﾃｴng cﾃｳ trang nﾃo")
         page_chars = [len(doc[i].get_text("text")) for i in range(min(num_pages, 3))]
         # A real text layer means at least one of the sampled pages has a
         # meaningful amount of extractable text. Scans/images extract ~0.
         if not any(n >= MIN_TEXT_CHARS_PER_PAGE for n in page_chars):
-            raise PdfValidationError("PDF không có lớp văn bản (có thể là bản scan)")
+            raise PdfValidationError("PDF khﾃｴng cﾃｳ l盻孅 vﾄハ b蘯｣n (cﾃｳ th盻・lﾃ b蘯｣n scan)")
         return {"num_pages": num_pages}
 
 
@@ -117,48 +120,53 @@ def _page_lines(page) -> tuple[list[_Line], list[tuple]]:
     return lines, words
 
 
-def _detect_gutter(words: list[tuple], width: float) -> float | None:
-    """Return the x-centre of a vertical text-free gutter, or None for single column.
+def _page_gap(words: list[tuple], width: float) -> tuple[int, float] | None:
+    """Largest text-free run of word centres in the middle of the page.
 
-    A two-column layout leaves a consistent word-free band in the middle of the
-    page. We build an x-coverage histogram from the word boxes and look for a
-    gap in the central region (30%–70% of the width) that is wide enough to be a
-    gutter and has real text on both sides.
+    Uses word *centres* (not boxes): a legitimately single-column page has words
+    spanning the whole width, so its only runs are a few pixels wide. A real
+    two-column gutter is consistently wider (measured 18窶・2 px on CVPR/ACL PDFs)
+    and sits near the middle of the text block.
     """
-    if len(words) < 20 or width <= 0:
+    if len(words) < 40 or width <= 0:
         return None
-    bins = 240
+    bins = int(round(width))
     covered = [False] * bins
     for word in words:
-        first = max(0, int(word[0] / width * bins))
-        last = min(bins - 1, int(word[2] / width * bins))
-        for index in range(first, last + 1):
-            covered[index] = True
+        centre = min(bins - 1, max(0, int((word[0] + word[2]) / 2)))
+        covered[centre] = True
 
-    lo = int(0.30 * bins)
-    hi = int(0.70 * bins)
-    best: tuple[int, int] | None = None
-    run_start: int | None = None
+    lo = int(0.25 * bins)
+    hi = int(0.75 * bins)
+    best = 0
+    best_start = 0
+    run = 0
     for index in range(lo, hi):
         if not covered[index]:
-            if run_start is None:
-                run_start = index
-        elif run_start is not None:
-            if best is None or (index - run_start) > (best[1] - best[0]):
-                best = (run_start, index)
-            run_start = None
-    if run_start is not None and (best is None or (hi - run_start) > (best[1] - best[0])):
-        best = (run_start, hi)
-
-    if best is None or (best[1] - best[0]) < bins * 0.012:
+            run += 1
+            if run > best:
+                best = run
+                best_start = index - run + 1
+        else:
+            run = 0
+    if best < GUTTER_MIN_PX:
         return None
-    gutter = (best[0] + best[1]) / 2 / bins * width
-
-    left_words = sum(1 for w in words if w[2] <= gutter)
-    right_words = sum(1 for w in words if w[0] >= gutter)
-    if left_words < 5 or right_words < 5:
+    position = best_start + best / 2
+    if not (0.35 * width <= position <= 0.65 * width):
         return None
-    return gutter
+    # Text must actually exist on both sides, otherwise this is just a page whose
+    # body happens to end before the middle (e.g. a short single-column document).
+    left = sum(1 for w in words if (w[0] + w[2]) / 2 < position)
+    right = sum(1 for w in words if (w[0] + w[2]) / 2 > position)
+    if min(left, right) < 0.2 * len(words):
+        return None
+    return best, position
+
+
+def _detect_gutter(words: list[tuple], width: float) -> float | None:
+    """Return the x-centre of a vertical text-free gutter, or None for single column."""
+    gap = _page_gap(words, width)
+    return gap[1] if gap is not None else None
 
 
 def _assign_layout(lines: list[_Line], gutter: float | None) -> None:
@@ -227,27 +235,52 @@ def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
 
 
 def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
-    """Extract paragraphs per page with column-aware reading order."""
+    """Extract paragraphs per page with column-aware reading order.
+
+    Two-column detection is decided per *document*, not per page: pages of the
+    same paper share a layout, while individual pages may be figures, tables or
+    full-width paragraphs that hide the gutter locally.
+    """
     with _open_readable(path) as doc:
         num_pages = doc.page_count
         if num_pages > max_pages:
-            raise PdfValidationError(f"PDF vượt quá {max_pages} trang")
+            raise PdfValidationError(f"PDF vﾆｰ盻｣t quﾃ｡ {max_pages} trang")
 
-        all_blocks: list[TextBlock] = []
-        any_two_column = False
-        any_text = False
+        pages = []
+        text_pages = 0
+        gaps: list[tuple[float, float]] = []  # (position, page width)
         for page_index in range(num_pages):
             page = doc[page_index]
             width = page.rect.width or 1.0
             page_height = page.rect.height or 1.0
             lines, words = _page_lines(page)
-            if not words:
-                continue
-            any_text = True
-            gutter = _detect_gutter(words, width)
-            if gutter is not None:
-                any_two_column = True
-            _assign_layout(lines, gutter)
+            pages.append((lines, words, width, page_height))
+            if words:
+                text_pages += 1
+                gap = _page_gap(words, width)
+                if gap is not None:
+                    gaps.append((gap[1], width))
+
+        if not text_pages:
+            raise PdfValidationError("PDF khﾃｴng cﾃｳ l盻孅 vﾄハ b蘯｣n (cﾃｳ th盻・lﾃ b蘯｣n scan)")
+
+        # A multi-column document has its gutter on nearly every page and always at
+        # the same relative x. Wikipedia-style print layouts produce sporadic centre
+        # gaps (infoboxes/tables) at scattered positions, which must not count.
+        doc_gutter = None
+        if len(gaps) >= 0.6 * text_pages:
+            ratios = sorted(position / width for position, width in gaps)
+            median_ratio = ratios[len(ratios) // 2]
+            consistent = sum(1 for r in ratios if abs(r - median_ratio) <= 0.03) / len(ratios)
+            if consistent >= 0.8:
+                doc_gutter = median_ratio * (sum(w for _, w in gaps) / len(gaps))
+
+        all_blocks: list[TextBlock] = []
+        any_text = False
+        for page_index, (lines, words, width, page_height) in enumerate(pages):
+            if words:
+                any_text = True
+            _assign_layout(lines, doc_gutter)
             heights = sorted(line.y1 - line.y0 for line in lines) or [10.0]
             median_height = heights[len(heights) // 2] or 10.0
             for block in _merge_lines(lines, median_height):
@@ -257,8 +290,8 @@ def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
                 all_blocks.append(block)
 
         if not any_text or not any(block.text for block in all_blocks):
-            raise PdfValidationError("PDF không có lớp văn bản (có thể là bản scan)")
+            raise PdfValidationError("PDF khﾃｴng cﾃｳ l盻孅 vﾄハ b蘯｣n (cﾃｳ th盻・lﾃ b蘯｣n scan)")
 
         return ExtractedDocument(
-            num_pages=num_pages, is_single_column=not any_two_column, blocks=all_blocks
+            num_pages=num_pages, is_single_column=doc_gutter is None, blocks=all_blocks
         )
