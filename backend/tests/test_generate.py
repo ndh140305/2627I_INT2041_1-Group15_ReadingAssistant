@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import func
+
 from app.models import ContentType, Paragraph, Sentence
 from app.services import generate
 
@@ -94,3 +96,41 @@ def test_build_from_gemini_copies_citations() -> None:
     assert out is not None
     assert out.citations == [{"quote": "s"}]
     assert out.model == generate.settings.gemini_model
+
+
+def test_persist_returns_row_written_by_a_concurrent_request(client, db) -> None:
+    """Running the app: the support panel sent two requests for the same paragraph;
+    the second insert hit uq_contents_paragraph_type_valid while the savepoint was
+    being opened (the row was added before it), so the except branch never ran and
+    the user got "Lỗi máy chủ nội bộ". It must return the row the other request wrote."""
+    from sqlalchemy import select
+    from tests.conftest import auth_headers, register
+    from tests.helpers import make_pdf, pdf_upload
+
+    from app.models import Content
+    from app.services.ingest import run_ingest
+
+    token = register(client, "race@example.com")["access_token"]
+    body = client.post(
+        "/api/documents", headers=auth_headers(token), files=pdf_upload(make_pdf(pages=1))
+    ).json()
+    run_ingest(body["job_id"])
+    paragraph = db.scalars(
+        select(Paragraph).where(Paragraph.document_id == uuid.UUID(body["document_id"]))
+    ).first()
+    rows = sorted(paragraph.sentences, key=lambda s: s.ordinal)
+    make = generate._FALLBACKS[ContentType.summary]
+
+    first = generate._persist(db, paragraph, make(paragraph), rows)  # the other request
+    db.commit()
+    assert first.is_valid
+
+    second = generate._persist(db, paragraph, make(paragraph), rows)  # this request
+    assert second.id == first.id
+    db.commit()  # the session is still usable
+    count = db.scalar(
+        select(func.count(Content.id)).where(
+            Content.paragraph_id == paragraph.id, Content.type == ContentType.summary
+        )
+    )
+    assert count == 1
