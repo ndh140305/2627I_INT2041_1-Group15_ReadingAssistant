@@ -85,9 +85,6 @@ class _Line:
     column: int = 0
     band: int = 0
 
-    def bbox(self) -> tuple[float, float, float, float]:
-        return (round(self.x0, 2), round(self.y0, 2), round(self.x1, 2), round(self.y1, 2))
-
 
 def _page_lines(page) -> tuple[list[_Line], list[tuple]]:
     """Regroup page words into lines.
@@ -201,12 +198,19 @@ def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
                 text = text + " " + nxt.text
         merged = normalize_text(text)
         if merged:
-            first = current[0]
+            # The paragraph box is the union of all its lines, not the first line:
+            # the Reader overlay (D4) highlights this rectangle on the PDF page.
+            bbox = (
+                round(min(line.x0 for line in current), 2),
+                round(min(line.y0 for line in current), 2),
+                round(max(line.x1 for line in current), 2),
+                round(max(line.y1 for line in current), 2),
+            )
             blocks.append(
                 TextBlock(
                     text=merged,
                     page_no=0,  # filled by caller
-                    bbox=first.bbox(),
+                    bbox=bbox,
                 )
             )
         current.clear()
