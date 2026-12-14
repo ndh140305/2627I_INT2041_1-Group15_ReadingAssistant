@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 
 # Unicode letters so Vietnamese/accented words tokenize as one word (is_prose + features).
@@ -92,25 +93,49 @@ def extract_features(text: str) -> SurfaceFeatures:
     )
 
 
+# Only technical symbols count towards the symbol density: Unicode symbol
+# categories (Sm/Sc/Sk/So: = + < > ± → ∑ ° ...) plus ASCII markers typical of code
+# and formulas. Ordinary punctuation (. , ; : ( ) [ ] quotes dashes %) is part of
+# prose: counting it rejected most real paragraphs, since citations and commas
+# alone already reach the 3% threshold (530 of 1144 corpus blocks).
+_TECH_SYMBOLS = frozenset("{}_@#*\\|^~")
+SYMBOL_MAX_SHARE = 0.03
+
+# Block-level patterns that are not reading text even when they look like prose.
+# Caption: "Figure 6:", "Table 2.", "Fig. 3 ConvexAD ..." (label + title); a body
+# sentence such as "Figure 3 shows ..." continues in lower case and stays prose.
+# Case-sensitive on purpose: the title after the label starts with a capital.
+_CAPTION_RE = re.compile(
+    r"^(?:Fig(?:ure)?|FIG(?:URE)?|Table|TABLE|Algorithm|Listing)\.?\s*[A-Z]?\d+"
+    r"(?:\s*[:.|]|\s+[A-Z])"
+)
+# Numbered reference entry: "[54] Simonne, D., ..." or "[3] K. Black, N. Brown, ...".
+_REFERENCE_RE = re.compile(r"^\[\d{1,3}\]\s+(?:(?:[A-Z]\.\s*)+[A-Z]|[A-Z][^\s,]+,\s*[A-Z])")
+
+
+def symbol_count(text: str) -> int:
+    """Number of technical symbols (not ordinary punctuation) in ``text``."""
+    return sum(1 for ch in text if unicodedata.category(ch).startswith("S") or ch in _TECH_SYMBOLS)
+
+
 def is_prose(text: str) -> bool:
-    """Reject tables/formulas/figures so they are not coloured (B6.10)."""
+    """Reject tables/formulas/figures, captions and references (B6.10)."""
     stripped = text.strip()
     if not stripped:
         return False
     n_words = len(words(stripped))
     if n_words < 15:
         return False
+    if _CAPTION_RE.match(stripped) or _REFERENCE_RE.match(stripped):
+        return False
     letters = sum(1 for ch in stripped if ch.isalpha())
     digits = sum(1 for ch in stripped if ch.isdigit())
-    symbols = sum(1 for ch in stripped if not ch.isalnum() and not ch.isspace())
     total = len(stripped)
-    if total == 0:
-        return False
     if letters / total < 0.55:
         return False
     if digits / total > 0.22:
         return False
-    if symbols / total > 0.03:
+    if symbol_count(stripped) / total > SYMBOL_MAX_SHARE:
         return False
     return True
 
