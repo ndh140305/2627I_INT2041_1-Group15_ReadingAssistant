@@ -67,39 +67,79 @@ Mỗi người một file riêng, **không xem file của người kia** cho t�
 data/labels/labels_<annotator>.csv      # vd labels_TV2.csv, labels_TV3.csv
 ```
 
-Cột (B0.5): `paragraph_id,label,annotator,split,notes`, thêm cột `text` (khuyến
-nghị, xem dưới).
+Mỗi người nhận một bản sao `sheet_blank.csv` (mục 5), lưu thành file của mình và
+điền hai cột `label`, `notes` (cùng `annotator`). Cột `split` **không** có trong
+file của người gán; `label_agreement.py merge` điền nó từ manifest vào file cuối.
 
 | Cột | Giá trị | Ghi chú |
 |---|---|---|
 | `paragraph_id` | `docNN:pNNN` | Id ổn định, vd `doc03:p017`; tài liệu VOA đặt mã riêng (vd `voa01:p004`) |
 | `label` | `1`, `2`, `3` | Dễ / Vừa / Khó; `eval_f1.py` cũng nhận `easy/medium/hard` |
 | `annotator` | mã người gán | vd `TV2`, `TV3` |
-| `split` | `train` / `test` | Điền sẵn trong file mẫu, người gán không sửa (mục 6) |
+| `split` | `train` / `test` | Chỉ có trong file cuối `labels_human.csv`, lấy từ manifest (mục 6) |
 | `notes` | chữ tự do | **Bắt buộc khi `label=3`**: ghi lý do theo câu chữ, vd "3 mệnh đề lồng, 4 thuật ngữ chưa định nghĩa" |
-| `text` | nội dung đoạn | CI không có PDF gốc (`data/raw` bị gitignore), nên file cuối **phải có `text`** thì cổng F1 mới chạy được |
+| `text` | nội dung đoạn | Có sẵn trong file mẫu, không sửa. CI không có PDF gốc (`data/raw` bị gitignore), nên file cuối **phải có `text`** thì cổng F1 mới chạy được |
 
 `notes` cho nhãn khó giúp phát hiện sớm người gán đang chấm theo kiến thức nền:
 lý do kiểu "chủ đề lạ" là dấu hiệu sai rubric.
 
 ## 5. Quy trình
 
-1. **Chuẩn bị:** thu VOA + reflow (B8.0), lấy mẫu 400 đoạn, gán sẵn `split`, xuất
-   file mẫu (không có nhãn) cho cả hai người.
-2. **Pilot 20 đoạn:** hai người gán độc lập 20 đoạn đầu. Tính Cohen's kappa.
+1. **Chuẩn bị:** thu VOA + reflow (B8.0), lưu mỗi bài thành
+   `data/raw_easy/voaNN_<tên>.txt` (mỗi đoạn cách nhau một dòng trống). Lấy mẫu
+   (chạy trong `backend/`):
+
+   ```
+   python scripts/sample_for_labeling.py ../data/raw ../data/raw_easy \
+       --quota doc=133 --quota voa=267 --out ../data/labels/_sample
+   ```
+
+   Script chỉ chọn đoạn văn xuôi, rải đều trên các tài liệu của mỗi nguồn, trộn
+   ngẫu nhiên, chia train/test theo tài liệu, rồi ghi:
+   - `sheet_blank.csv`: file trống cho người gán (không có nguồn, không có split);
+   - `sample_manifest.csv`: bảng tra nguồn/split, người chuẩn bị giữ.
+
+   Quota theo **nguồn** vì mức thật chưa biết trước khi gán: arXiv dự kiến khó,
+   VOA dự kiến dễ–vừa, nên VOA cần khoảng gấp đôi. Giữ nguyên `--seed` để lấy
+   lại đúng mẫu cũ.
+2. **Pilot 20 đoạn:** hai người gán độc lập 20 dòng đầu của file. Tính Cohen's kappa:
+
+   ```
+   python scripts/label_agreement.py kappa ../data/labels/labels_TV2.csv \
+       ../data/labels/labels_TV3.csv --first 20 --min-kappa 0.5
+   ```
+
    - kappa **≥ 0.5** → gán tiếp.
    - kappa < 0.5 → hai người cùng xem các đoạn lệch, chỉnh cách hiểu rubric
      (ghi lại thay đổi), gán lại pilot.
 3. **Gán toàn bộ 400 đoạn**, độc lập. Nên chia nhiều phiên ngắn (≤ 50 đoạn/phiên),
    đọc lại câu hỏi neo đầu mỗi phiên.
-4. **Tính kappa trên 400 đoạn.**
+4. **Tính kappa trên 400 đoạn**, xuất danh sách đoạn lệch:
+
+   ```
+   python scripts/label_agreement.py kappa ../data/labels/labels_TV2.csv \
+       ../data/labels/labels_TV3.csv --min-kappa 0.6 \
+       --disagreements ../data/labels/to_adjudicate.csv
+   ```
+
+   Script còn báo các đoạn nhãn 3 thiếu `notes` của từng người.
    - kappa **≥ 0.6** → sang bước 5.
    - kappa < 0.6 → họp đối chiếu (adjudication), chỉnh rubric, gán lại (B8.2).
-5. **Đối chiếu:** với mỗi đoạn hai người lệch nhau, hai người thảo luận dựa trên
-   câu chữ và chốt **một** nhãn. Ghi biên bản: số đoạn lệch, ma trận lệch, các
+5. **Đối chiếu:** mở `to_adjudicate.csv` (có sẵn `label_a`, `label_b`). Với mỗi
+   đoạn, hai người thảo luận dựa trên câu chữ và điền **một** nhãn vào cột `label`
+   (hoặc để trống `label` và ghi lý do loại vào `notes`, vd `khong_phai_van_xuoi`). Ghi biên bản: số đoạn lệch, ma trận lệch, các
    quy tắc đã thống nhất thêm.
-6. **Đóng băng** nhãn cuối vào `data/labels/labels_human.csv` (cột như trên, kèm
-   `text`). Đây là file cổng F1 trong CI đọc; khi file này được commit, CI tự chạy
+6. **Đóng băng** nhãn cuối:
+
+   ```
+   python scripts/label_agreement.py merge ../data/labels/labels_TV2.csv \
+       ../data/labels/labels_TV3.csv --adjudicated ../data/labels/to_adjudicate.csv \
+       --manifest ../data/labels/_sample/sample_manifest.csv \
+       --out ../data/labels/labels_human.csv
+   ```
+
+   Script từ chối chạy nếu còn đoạn lệch chưa chốt, và cảnh báo nếu tập test
+   thiếu một mức nào đó (khi đó phải chia lại split trước khi đóng băng). Đây là file cổng F1 trong CI đọc; khi file này được commit, CI tự chạy
    `eval_f1.py` và **chặn nếu macro-F1 < 0.65**. Sau khi đóng băng không sửa nhãn
    để "kéo" F1 lên.
 
@@ -108,8 +148,9 @@ lý do kiểu "chủ đề lạ" là dấu hiệu sai rubric.
 - Nhãn ở mức đoạn, nhưng **mọi đoạn của một tài liệu nằm gọn trong train hoặc
   test**, không chia đôi một tài liệu (tránh rò rỉ).
 - Khoảng **80/20** theo tài liệu, chọn tài liệu sao cho **test có đủ cả 3 mức**.
-- `split` do người chuẩn bị mẫu điền trước; người gán không biết và không cần quan
-  tâm đoạn thuộc tập nào.
+- `sample_for_labeling.py` chia sẵn (mỗi nguồn có ít nhất một tài liệu ở test);
+  người gán không biết đoạn thuộc tập nào. Đủ 3 **mức** ở test chỉ kiểm được sau
+  khi gán: `label_agreement.py merge` báo nếu thiếu.
 
 ## 7. Sau khi có nhãn
 
@@ -127,8 +168,8 @@ lý do kiểu "chủ đề lạ" là dấu hiệu sai rubric.
 | Việc | Trạng thái |
 |---|---|
 | Thu bài VOA + reflow + ghi `data/sources.md` (B8.0) | chưa có |
-| Script lấy mẫu 400 đoạn phân tầng, trộn ngẫu nhiên, điền `split`, xuất file mẫu | chưa có (`build_labels.py` hiện tự gán nhãn bằng luật, không dùng được) |
-| Script tính Cohen's kappa + liệt kê đoạn lệch | chưa có |
+| Script lấy mẫu, trộn ngẫu nhiên, chia `split`, xuất file mẫu | `backend/scripts/sample_for_labeling.py` |
+| Script tính Cohen's kappa, liệt kê đoạn lệch, gộp nhãn cuối | `backend/scripts/label_agreement.py` |
 | Phân công 2 người gán | B0.5 ghi `TV2`, `TV3` — cần nhóm xác nhận |
 
 Lưu ý: B0.5 và D-17 còn ghi "chia 6 train / 2 test theo tài liệu"; quy tắc này đã
