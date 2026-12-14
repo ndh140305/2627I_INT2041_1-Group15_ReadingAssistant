@@ -6,13 +6,13 @@ without waiting for ingestion.
 
 | File | Title | Layout | Difficulty on our model |
 |---|---|---|---|
-| `test-1.pdf` | Solar System — Simple English Wikipedia | single column, images | mostly **easy** (mean score 0.16) |
-| `test-2.pdf` | Photosynthesis — Wikipedia | single column, diagram | **hard** heavy (mean 0.66) |
-| `test-3.pdf` | Attention Is All You Need (NeurIPS 2017) | single column, equations | mixed (mean 0.48) |
-| `test-4.pdf` | Deep Residual Learning (CVPR 2016) | **two columns**, figures/tables | mixed, hard-leaning (mean 0.67) |
-| `test-5.pdf` | BERT (NAACL 2019) | **two columns**, tables | mixed (mean 0.49) |
+| `test-1.pdf` | Solar System — Simple English Wikipedia | single column, images | mostly **easy** (mean score 0.17) |
+| `test-2.pdf` | Photosynthesis — Wikipedia | single column, diagram | **hard** heavy (mean 0.62) |
+| `test-3.pdf` | Attention Is All You Need (NeurIPS 2017) | single column, equations | mixed (mean 0.52) |
+| `test-4.pdf` | Deep Residual Learning (CVPR 2016) | **two columns**, figures/tables | mixed, hard-leaning (mean 0.52) |
+| `test-5.pdf` | BERT (NAACL 2019) | **two columns**, tables | mixed (mean 0.38) |
 
-Measured after the seed bundle was built (deberta+lr artifact): every document has
+Measured after the seed bundle was rebuilt on 2026-12-15 (deberta+lr artifact, extractor with heading/figure-text fixes): every document has
 prose paragraphs at all three levels, so the colour legend, the popup and the quiz can
 all be demonstrated on any of them.
 
