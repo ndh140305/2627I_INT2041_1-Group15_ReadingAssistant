@@ -40,7 +40,7 @@ def _norm_label(value: str) -> str | None:
 
 def load_rows(path: Path) -> list[dict]:
     rows = []
-    with path.open(encoding="utf-8") as handle:
+    with path.open(encoding="utf-8-sig", newline="") as handle:  # Excel sheets carry a BOM
         reader = csv.DictReader(handle)
         for row in reader:
             label = _norm_label(row.get("label", ""))
