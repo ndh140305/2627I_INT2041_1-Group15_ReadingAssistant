@@ -216,7 +216,7 @@ def _bbox_dict(span) -> dict | None:
     bbox = getattr(span, "bbox", None)
     if bbox is None:
         return None
-    return {
+    result = {
         "x0": bbox[0],
         "y0": bbox[1],
         "x1": bbox[2],
@@ -225,6 +225,12 @@ def _bbox_dict(span) -> dict | None:
         "page_width": getattr(span, "page_width", 0.0) or None,
         "page_height": getattr(span, "page_height", 0.0) or None,
     }
+    # Additive key: the top-level box is the first fragment; a paragraph that
+    # continues across a page/column break lists every fragment here.
+    parts = getattr(span, "parts", None) or []
+    if len(parts) > 1:
+        result["parts"] = [dict(part) for part in parts]
+    return result
 
 
 def sweep_orphan_files(db: Session, min_age_minutes: int = 60) -> int:
