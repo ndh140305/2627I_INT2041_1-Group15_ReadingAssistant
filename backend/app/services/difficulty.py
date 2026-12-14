@@ -190,9 +190,10 @@ def probabilities_to_output(
 
 # --- Fog fallback (plan B6.11): used when no trained model.joblib is available --
 # Raw Gunning Fog, shrunk towards the document median for short paragraphs
-# (D-16), scaled by the Fog bounds of the plan §5 artifact, always confidence
-# "low". The level buckets (12 / 16) are the conventional Fog reading-grade
-# boundaries already used by eval_f1's Fog baseline; they are not fitted (B8).
+# (D-16), mapped to a score through the Fog bounds of the plan §5 artifact and
+# the level boundaries (fog_score), always confidence "low". The level buckets
+# (12 / 16) are the conventional Fog reading-grade boundaries already used by
+# eval_f1's Fog baseline; they are not fitted (B8).
 FOG_BOUNDS = (3.55, 51.60)
 SHRINK_REF_WORDS = 100
 SHRINK_MIN_ALPHA = 0.25
@@ -201,8 +202,23 @@ FOG_MEDIUM_LT = 16.0
 
 
 def fog_score(fog: float) -> float:
+    """Fog mapped onto [0, 1] so that the score agrees with the level (§4g).
+
+    Piecewise linear through the Fog bounds and the two level boundaries:
+    ``[low, 12] -> [0, 1/3]``, ``[12, 16] -> [1/3, 2/3]``, ``[16, high] -> [2/3, 1]``.
+    A single min-max over FOG_BOUNDS put Fog 16 ("hard") at 0.26, so "hard"
+    paragraphs were shown with scores below 0.5.
+    """
     low, high = FOG_BOUNDS
-    return round(max(0.0, min(1.0, (fog - low) / (high - low))), 4)
+    knots = ((low, 0.0), (FOG_EASY_LT, 1 / 3), (FOG_MEDIUM_LT, 2 / 3), (high, 1.0))
+    if fog <= low:
+        return 0.0
+    if fog >= high:
+        return 1.0
+    for (x0, y0), (x1, y1) in zip(knots, knots[1:], strict=False):
+        if fog <= x1:
+            return round(y0 + (fog - x0) / (x1 - x0) * (y1 - y0), 4)
+    return 1.0
 
 
 def _fog_bucket(fog: float) -> str:
