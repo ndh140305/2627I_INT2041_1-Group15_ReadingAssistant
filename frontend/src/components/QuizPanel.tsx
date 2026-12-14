@@ -71,7 +71,20 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
             <p>{quiz.question}</p>
 
             {quiz.question_type === 'fill_blank' && (
-              <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Điền từ còn thiếu" />
+              <input
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter submits, like the "Nộp" button; ignored once answered.
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && !result) {
+                    e.preventDefault()
+                    void submit()
+                  }
+                }}
+                placeholder="Điền từ còn thiếu"
+                aria-label="Điền từ còn thiếu"
+                autoFocus
+              />
             )}
 
             {quiz.question_type === 'true_false' && (
