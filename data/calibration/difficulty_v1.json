@@ -1,0 +1,31 @@
+{
+  "version": "v2",
+  "created": "2026-11-27",
+  "encoder": "microsoft/deberta-v3-xsmall",
+  "embedding_dim": 384,
+  "feature_names": [
+    "embedding_384",
+    "n_words",
+    "words_per_sent",
+    "syl_per_word",
+    "poly_share",
+    "long6_share",
+    "ttr"
+  ],
+  "class_order": [
+    "easy",
+    "medium",
+    "hard"
+  ],
+  "trained_on": "SetFit/onestop_english (567 docs, human labels) + labels_consensus.csv train split (245 real-PDF paragraphs, two-pass LLM agreement)",
+  "held_out_eval": {
+    "real_pdf_consensus_test_52": 0.69,
+    "onestop_english_test": 0.944
+  },
+  "confidence_cutoffs": {
+    "low_lt": 0.5,
+    "high_ge": 0.75,
+    "min_words_low": 25
+  },
+  "notes": "input = [384 embedding || 6 surface]; frozen DeBERTa; labels are LLM two-pass consensus, NOT human-annotated (see data/corpus_sources.md)"
+}

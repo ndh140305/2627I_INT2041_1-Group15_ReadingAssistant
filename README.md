@@ -14,6 +14,7 @@ Web app hỗ trợ sinh viên đọc hiểu tài liệu học thuật tiếng An
 - **Nội dung (D)**: Gemini chính + fallback CPU (rút trích TextRank, quiz template, term); kiểm tra trích câu nguồn (similarity); quota/ngày/user (call + đoạn); cache theo đoạn; sinh top-60 + lazy on-demand.
 - **Thích ứng (C)**: event SDK (scroll/visibility/focus/tab/selection/repeat/font/zoom/dwell/abandon batch atomic, event global có `paragraph_id=null`), dwell vs baseline theo wpm (cap 4.0), **cảnh báo khi đang đọc** (mốc 1/1.5/2.5/3.5×), scoring ở **client** trên **đầy đủ tín hiệu** (dwell, re-visit, bôi đen, đổi cỡ chữ, rời tab) + ngưỡng 3–8 (**persist**), popup 1/lúc 1/đoạn, quiz 2 vòng (chấm `partial`), dashboard 4 chỉ số.
 - **UI (D)**: Reader (**react-pdf** + overlay tô màu theo `bbox`), Support panel (**tóm tắt → diễn giải → thuật ngữ**, citation bấm để cuộn/tô), Quiz 2 vòng, Dashboard, Profile, overlay `?debug=1`.
+- **Tài liệu demo**: mỗi tài khoản tự nhận 5 PDF trong `data/seed/` (1 dễ, 1 khó, 1 công thức, 2 bản 2 cột có hình/bảng) ngay khi đăng nhập — xem `data/seed/README.md`. Đặt `SEED_ENABLED=false` để tắt.
 
 ## Cấu trúc repo
 

@@ -33,6 +33,9 @@ from app.services import generate as _generate  # noqa: E402
 _settings.gemini_api_key = None
 _generate._gemini.available = False
 
+# Hermetic tests seed their own bundle when needed; never read the real corpus.
+_settings.seed_enabled = False
+
 engine = create_engine(TEST_DATABASE_URL, future=True)
 TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
