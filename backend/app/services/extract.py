@@ -104,6 +104,7 @@ class _Line:
     column: int = 0
     band: int = 0
     size: float = 0.0  # dominant font size in points
+    bold: bool = False  # nearly all characters set in a bold face
 
 
 def dominant_size(spans: list[tuple[float, int]]) -> float:
@@ -127,23 +128,47 @@ SIZE_TOLERANCE_PT = 0.5
 SIZE_TOLERANCE_REL = 0.05
 
 
+# A line counts as bold when this share of its characters is bold, so one bold
+# word inside a body line does not make the line a heading.
+BOLD_LINE_SHARE = 0.9
+# A bold line this short is a heading ("Abstract", "2 Related Work"), not a
+# bold paragraph; it is kept apart from the regular text next to it.
+HEADING_MAX_WORDS = 8
+_BOLD_FLAG = 16  # PyMuPDF span flag bit 4
+
+
+def _is_heading_break(a: _Line, b: _Line) -> bool:
+    """True when one line is a short bold heading and the other is regular text."""
+    if a.bold == b.bold:
+        return False
+    heading = a if a.bold else b
+    return len(heading.text.split()) <= HEADING_MAX_WORDS
+
+
 def _same_size(a: float, b: float) -> bool:
     if a <= 0 or b <= 0:  # unknown size: do not split on it
         return True
     return abs(a - b) <= max(SIZE_TOLERANCE_PT, SIZE_TOLERANCE_REL * max(a, b))
 
 
-def _line_sizes(page, textpage) -> dict[tuple[int, int], float]:
-    """Dominant font size per (block, line), keyed like ``get_text("words")``.
+def _line_sizes(page, textpage) -> dict[tuple[int, int], tuple[float, bool]]:
+    """Dominant font size and bold flag per (block, line), keyed like ``get_text("words")``.
 
     Both views come from the same TextPage, so their block/line numbers match.
     """
-    sizes: dict[tuple[int, int], float] = {}
+    sizes: dict[tuple[int, int], tuple[float, bool]] = {}
     layout = page.get_text("dict", textpage=textpage)
     for block_no, block in enumerate(layout["blocks"]):
         for line_no, line in enumerate(block.get("lines", [])):
             spans = [(span["size"], len(span["text"].strip())) for span in line["spans"]]
-            sizes[(block_no, line_no)] = dominant_size(spans)
+            total = sum(n for _, n in spans)
+            bold = sum(
+                len(span["text"].strip()) for span in line["spans"] if span["flags"] & _BOLD_FLAG
+            )
+            sizes[(block_no, line_no)] = (
+                dominant_size(spans),
+                total > 0 and bold >= BOLD_LINE_SHARE * total,
+            )
     return sizes
 
 
@@ -173,7 +198,8 @@ def _page_lines(page) -> tuple[list[_Line], list[tuple]]:
                 y1=max(w[3] for w in ws),
                 block=key[0],
                 line=key[1],
-                size=sizes.get(key, 0.0),
+                size=sizes.get(key, (0.0, False))[0],
+                bold=sizes.get(key, (0.0, False))[1],
             )
         )
     return lines, words
@@ -479,12 +505,39 @@ def _assign_layout(lines: list[_Line], gutter: float | None) -> None:
         line.band = sum(1 for span in spanning if span.y0 < line.y0 - 1)
 
 
-def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
-    """Merge vertically adjacent lines into paragraph blocks."""
+# Lines whose tops differ by less than this share of their height sit on the
+# same visual row: a bold run-in heading ("Encoder:") starts a fraction of a
+# point lower than the regular text next to it.
+SAME_ROW_SHARE = 0.4
+
+
+def _reading_order(lines: list[_Line]) -> list[_Line]:
+    """Band, column, then row top to bottom; within one visual row, left to right."""
     ordered = sorted(
         lines,
         key=lambda line: (line.band, 2 if line.column == -1 else line.column, line.y0, line.x0),
     )
+    result: list[_Line] = []
+    row: list[_Line] = []
+    for line in ordered:
+        if row:
+            first = row[0]
+            same_row = (
+                line.band == first.band
+                and line.column == first.column
+                and line.y0 - first.y0 <= SAME_ROW_SHARE * max(first.y1 - first.y0, 0.1)
+            )
+            if not same_row:
+                result.extend(sorted(row, key=lambda item: item.x0))
+                row = []
+        row.append(line)
+    result.extend(sorted(row, key=lambda item: item.x0))
+    return result
+
+
+def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
+    """Merge vertically adjacent lines into paragraph blocks."""
+    ordered = _reading_order(lines)
     blocks: list[TextBlock] = []
     current: list[_Line] = []
 
@@ -528,6 +581,8 @@ def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
                 and (line.y0 - prev.y1) <= 1.2 * median_height
                 # a change of size ends the block: footnote, caption, figure label
                 and _same_size(line.size, prev.size)
+                # a short bold line in the body size is a heading ("Abstract")
+                and not _is_heading_break(prev, line)
             )
             if not contiguous:
                 flush()
