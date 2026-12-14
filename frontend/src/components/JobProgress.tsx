@@ -14,6 +14,16 @@ const STAGE_LABELS: Record<string, string> = {
   ready: 'Hoàn tất',
 }
 
+// Same words as the library list; the raw API value ("ready") was shown before.
+const STATUS_LABELS: Record<string, string> = {
+  queued: 'Đang chờ',
+  pending: 'Đang chờ',
+  processing: 'Đang xử lý',
+  ready: 'Sẵn sàng',
+  failed: 'Lỗi',
+  cancelled: 'Đã huỷ',
+}
+
 export default function JobProgress({ status, onRetry, onOpen }: Props) {
   if (!status) return <p className="muted">Đang tải…</p>
 
@@ -28,7 +38,9 @@ export default function JobProgress({ status, onRetry, onOpen }: Props) {
               ? 'Xử lý thất bại'
               : `Đang xử lý — ${STAGE_LABELS[status.stage || ''] || status.stage || ''}`}
         </strong>
-        <span className={`badge ${status.status}`}>{status.status}</span>
+        <span className={`badge ${status.status}`}>
+          {STATUS_LABELS[status.status] ?? status.status}
+        </span>
       </div>
       <div className="progress">
         <span style={{ width: `${Math.min(100, Math.max(0, status.progress))}%` }} />

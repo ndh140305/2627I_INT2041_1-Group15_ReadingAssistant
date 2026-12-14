@@ -18,7 +18,9 @@ def make_pdf(pages: int = 2, text: str = PROSE, *, encrypted: bool = False) -> b
     doc = fitz.open()
     for index in range(pages):
         page = doc.new_page()
-        page.insert_text((72, 72), f"Page {index + 1}. {text}", fontsize=11)
+        # Wrapped inside the margins: a single insert_text line runs off the page,
+        # leaving a clipped fragment that is not prose (D-36: needs a 10-word sentence).
+        page.insert_textbox(fitz.Rect(72, 60, 540, 400), f"Page {index + 1}. {text}", fontsize=11)
     if encrypted:
         data = doc.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="o", user_pw="u")
     else:
