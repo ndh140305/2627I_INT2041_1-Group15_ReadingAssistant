@@ -32,7 +32,11 @@ Thumbs.db
 # Corpus binaries (re-fetchable via data/fetch_arxiv.py)
 data/raw/*.pdf
 data/candidates.json
+# Derived calibration caches: rebuild with scripts/build_calibration_v2.py
+data/calibration/_emb_cache.json
+data/calibration/_onestop_emb.npz
 # Local database test data and uploads
+.pgtest*/
 backend/.pgtest*/
 backend/data/uploads/
 frontend/test-results/

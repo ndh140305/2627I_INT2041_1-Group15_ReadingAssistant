@@ -47,6 +47,7 @@ from app.schemas.documents import (
 )
 from app.services.extract import PdfValidationError, inspect_pdf
 from app.services.ingest import run_ingest
+from app.services.seed import seed_documents
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -210,6 +211,9 @@ def list_documents(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> DocumentListOut:
+    # Opening the library is enough to provision the demo documents, so accounts
+    # created before the seed bundle existed also get them.
+    seed_documents(db, user)
     limit = max(1, min(100, limit))
     condition = or_(Document.owner_id == user.id, Document.visibility == DocumentVisibility.public)
     total = db.scalar(select(func.count(Document.id)).where(condition)) or 0
@@ -244,7 +248,8 @@ def delete_document(
     storage_path = document.storage_path
     db.delete(document)
     db.commit()
-    if storage_path:
+    # Seed PDFs are shared between users; never unlink them from a user's delete.
+    if storage_path and not _is_seed_path(storage_path):
         try:
             Path(storage_path).unlink(missing_ok=True)
         except OSError:
@@ -252,6 +257,15 @@ def delete_document(
             # sweeper removes it once the handle is released.
             logger.warning("Không xoá được file PDF (sẽ dọn sau): %s", storage_path)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _is_seed_path(storage_path: str) -> bool:
+    """True when the file belongs to the shared demo corpus (data/seed)."""
+    try:
+        Path(storage_path).resolve().relative_to(Path(settings.seed_dir).resolve())
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 @router.get("/{document_id}/status", response_model=JobStatusOut)

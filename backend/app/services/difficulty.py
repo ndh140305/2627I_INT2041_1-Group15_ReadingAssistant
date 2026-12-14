@@ -112,6 +112,12 @@ _CAPTION_RE = re.compile(
 _REFERENCE_RE = re.compile(r"^\[\d{1,3}\]\s+(?:(?:[A-Z]\.\s*)+[A-Z]|[A-Z][^\s,]+,\s*[A-Z])")
 
 
+# Sentence boundary for the prose test: cheap regex, no spaCy (2/450 paragraphs differ).
+_SENTENCE_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|$)")
+# A table/figure row has no sentence-like run of words (D-36).
+MIN_SENTENCE_WORDS = 10
+
+
 def symbol_count(text: str) -> int:
     """Number of technical symbols (not ordinary punctuation) in ``text``."""
     return sum(1 for ch in text if unicodedata.category(ch).startswith("S") or ch in _TECH_SYMBOLS)
@@ -136,15 +142,32 @@ def is_prose(text: str) -> bool:
         return False
     if symbol_count(stripped) / total > SYMBOL_MAX_SHARE:
         return False
-    return True
+    longest = max(
+        (len(words(run)) for run in _SENTENCE_RE.findall(stripped)),
+        default=0,
+    )
+    return longest >= MIN_SENTENCE_WORDS
 
 
 def probabilities_to_output(
     p_easy: float, p_medium: float, p_hard: float, n_words: int, model_used: str
 ) -> dict:
-    """Apply §4g: level = argmax, score = E[class], confidence bands."""
+    """Apply §4g: level = argmax, score = E[class], confidence bands.
+
+    A tie between easy and hard must not resolve to ``easy``: it would report the
+    lowest class while the score sits at the 0.5 midpoint, breaking the §4g
+    invariant "easy ⇒ score < 0.5". ``medium`` is the honest class for a tie.
+    """
     probs = {"easy": p_easy, "medium": p_medium, "hard": p_hard}
-    level = max(probs, key=probs.get)
+    best = max(probs.values())
+    if p_easy == best and p_hard == best:
+        level = "medium"
+    elif p_easy == best:
+        level = "easy"
+    elif p_hard == best:
+        level = "hard"
+    else:
+        level = "medium"
     score = 0.5 + (p_hard - p_easy) / 2.0
     score = max(0.0, min(1.0, score))
     maxp = max(p_easy, p_medium, p_hard)

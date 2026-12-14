@@ -9,6 +9,9 @@ from pathlib import Path
 
 import fitz  # PyMuPDF
 
+# Minimum width (px) of a text-free centre band to call it a column gutter.
+GUTTER_MIN_PX = 6
+
 
 class PdfValidationError(Exception):
     """Raised when a PDF cannot be ingested (scan, encrypted, too many pages)."""
@@ -386,56 +389,74 @@ def _count_gaps(covered: list[bool], min_gap: float) -> int:
     return gaps
 
 
-def _detect_gutter(words: list[tuple], width: float) -> float | None:
-    """Return the x-centre of a vertical text-free gutter, or None for single column.
+def _page_gap(words: list[tuple], width: float) -> tuple[int, float] | None:
+    """Largest text-free run of word centres in the middle of the page.
 
-    A two-column layout leaves a consistent word-free band in the middle of the
-    page. We build an x-coverage histogram from the word boxes and look for a
-    gap in the central region (30%–70% of the width) that is wide enough to be a
-    gutter and has real text on both sides.
-
-    A full-page table also leaves blank strips running the whole page height, one
-    between each pair of table columns (doc08 pages 28, 30, 31). A two-column page
-    has exactly one, so a page with two or more such strips is read as one column.
+    Uses word *centres* (not boxes): a single-column page has words spanning the
+    whole width, so its only runs are a few pixels wide. A real two-column gutter
+    is consistently wider (measured 18-22 px on CVPR/ACL PDFs) and sits near the
+    middle of the text block (D-37).
     """
-    if len(words) < 20 or width <= 0:
+    if len(words) < 40 or width <= 0:
         return None
-    bins = 240
+    bins = int(round(width))
     covered = [False] * bins
     for word in words:
-        first = max(0, int(word[0] / width * bins))
-        last = min(bins - 1, int(word[2] / width * bins))
-        for index in range(first, last + 1):
-            covered[index] = True
+        centre = min(bins - 1, max(0, int((word[0] + word[2]) / 2)))
+        covered[centre] = True
 
-    min_gap = bins * 0.012
-    if _count_gaps(covered, min_gap) > 1:
-        return None
-
-    lo = int(0.30 * bins)
-    hi = int(0.70 * bins)
-    best: tuple[int, int] | None = None
-    run_start: int | None = None
+    lo = int(0.25 * bins)
+    hi = int(0.75 * bins)
+    best = 0
+    best_start = 0
+    run = 0
     for index in range(lo, hi):
         if not covered[index]:
-            if run_start is None:
-                run_start = index
-        elif run_start is not None:
-            if best is None or (index - run_start) > (best[1] - best[0]):
-                best = (run_start, index)
-            run_start = None
-    if run_start is not None and (best is None or (hi - run_start) > (best[1] - best[0])):
-        best = (run_start, hi)
-
-    if best is None or (best[1] - best[0]) < min_gap:
+            run += 1
+            if run > best:
+                best = run
+                best_start = index - run + 1
+        else:
+            run = 0
+    if best < GUTTER_MIN_PX:
         return None
-    gutter = (best[0] + best[1]) / 2 / bins * width
-
-    left_words = sum(1 for w in words if w[2] <= gutter)
-    right_words = sum(1 for w in words if w[0] >= gutter)
-    if left_words < 5 or right_words < 5:
+    # A full-page table leaves one blank strip between each pair of its columns
+    # (doc08 pages 28, 30, 31); a two-column page has exactly one (B5).
+    if _count_gaps(covered, max(GUTTER_MIN_PX, best / 2)) > 1:
         return None
-    return gutter
+    position = best_start + best / 2
+    if not (0.35 * width <= position <= 0.65 * width):
+        return None
+    # Text must actually exist on both sides, otherwise this is just a page whose
+    # body happens to end before the middle (e.g. a short single-column document).
+    left = sum(1 for w in words if (w[0] + w[2]) / 2 < position)
+    right = sum(1 for w in words if (w[0] + w[2]) / 2 > position)
+    if min(left, right) < 0.2 * len(words):
+        return None
+    return best, position
+
+
+def _detect_gutter(words: list[tuple], width: float) -> float | None:
+    """Return the x-centre of a vertical text-free gutter, or None for single column."""
+    gap = _page_gap(words, width)
+    return gap[1] if gap is not None else None
+
+
+def _document_gutter(gaps: list[tuple[float, float]], text_pages: int) -> float | None:
+    """Gutter x for the whole document, or None when it is single column (D-37).
+
+    A multi-column document has its gutter on nearly every page and always at the
+    same relative x. Wikipedia-style print layouts and full-page tables produce
+    sporadic centre gaps at scattered positions, which must not count.
+    """
+    if not gaps or len(gaps) < 0.6 * text_pages:
+        return None
+    ratios = sorted(position / width for position, width in gaps)
+    median_ratio = ratios[len(ratios) // 2]
+    consistent = sum(1 for r in ratios if abs(r - median_ratio) <= 0.03) / len(ratios)
+    if consistent < 0.8:
+        return None
+    return median_ratio * (sum(w for _, w in gaps) / len(gaps))
 
 
 def _assign_layout(lines: list[_Line], gutter: float | None) -> None:
@@ -532,8 +553,8 @@ def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
 
         # Pass 2: drop page furniture *before* layout detection, so a full-width
         # running header cannot fill the gutter and hide a two-column page.
-        all_blocks: list[TextBlock] = []
-        any_two_column = False
+        kept: list[tuple[int, list[_Line], float, float]] = []
+        gaps: list[tuple[float, float]] = []  # (gutter position, page width)
         any_text = False
         for page_index, (raw_lines, raw_words, width, page_height) in enumerate(pages):
             if not raw_words:
@@ -553,10 +574,16 @@ def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
             words = [w for w in raw_words if (w[5], w[6]) not in dropped]
             if not lines:
                 continue
-            gutter = _detect_gutter(words, width)
-            if gutter is not None:
-                any_two_column = True
-            _assign_layout(lines, gutter)
+            kept.append((page_index, lines, width, page_height))
+            gap = _page_gap(words, width)
+            if gap is not None:
+                gaps.append((gap[1], width))
+
+        # Pass 3: one layout decision for the whole document (D-37).
+        doc_gutter = _document_gutter(gaps, len(kept))
+        all_blocks: list[TextBlock] = []
+        for page_index, lines, width, page_height in kept:
+            _assign_layout(lines, doc_gutter)
             heights = sorted(line.y1 - line.y0 for line in lines) or [10.0]
             median_height = heights[len(heights) // 2] or 10.0
             for block in _merge_lines(lines, median_height):
@@ -571,5 +598,5 @@ def extract_document(path: str | Path, max_pages: int) -> ExtractedDocument:
 
         all_blocks = _join_continuations(all_blocks)
         return ExtractedDocument(
-            num_pages=num_pages, is_single_column=not any_two_column, blocks=all_blocks
+            num_pages=num_pages, is_single_column=doc_gutter is None, blocks=all_blocks
         )

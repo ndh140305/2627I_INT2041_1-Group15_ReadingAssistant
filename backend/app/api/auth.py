@@ -33,6 +33,7 @@ from app.schemas.auth import (
     TokenOut,
     UserOut,
 )
+from app.services.seed import seed_documents
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -123,6 +124,8 @@ def login(
     access, cookie, expires_in = _issue_tokens(db, user)
     _set_refresh_cookie(response, cookie)
     audit(db, "auth.login.success", user_id=str(user.id))
+    # Demo documents: every account gets the five curated PDFs immediately.
+    seed_documents(db, user)
     return TokenOut(access_token=access, expires_in=expires_in, user=UserOut.model_validate(user))
 
 
