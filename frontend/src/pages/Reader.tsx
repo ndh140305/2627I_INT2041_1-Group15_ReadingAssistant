@@ -14,6 +14,30 @@ import SupportPanel from '../components/SupportPanel'
 import { EventSdk } from '../lib/events'
 import { BehaviorSignals, describeSignals, thresholdForPopup, type SignalSnapshot } from '../lib/scoring'
 
+// A reload of the reader resumes the session of this tab instead of opening a new
+// one, so the dashboard is not split into one session per page load.
+const SESSION_KEY_PREFIX = 'ra.session.'
+const SESSION_RESUME_MS = 2 * 60 * 60 * 1000
+
+async function openSession(documentId: string) {
+  const key = SESSION_KEY_PREFIX + documentId
+  const saved = window.sessionStorage.getItem(key)
+  if (saved) {
+    try {
+      const session = await learningApi.getSession(saved)
+      const age = Date.now() - new Date(session.started_at).getTime()
+      if (session.document_id === documentId && !session.ended_at && age < SESSION_RESUME_MS) {
+        return { ...session, reused: true }
+      }
+    } catch {
+      // gone or not ours: open a new one
+    }
+  }
+  const session = await learningApi.createSession(documentId, true)
+  window.sessionStorage.setItem(key, session.id)
+  return { ...session, reused: false }
+}
+
 export default function Reader() {
   const { id } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
@@ -42,6 +66,9 @@ export default function Reader() {
   const shownPopups = useRef<Set<string>>(new Set())
   const activePopupRef = useRef(false)
   const paragraphRefs = useRef<Map<string, HTMLElement>>(new Map())
+  const wordCountsRef = useRef<Map<string, number>>(new Map())
+  // Latest behaviour score per prose paragraph, to pick the highest one for the popup (C5).
+  const latestScores = useRef<Map<string, number>>(new Map())
 
   // load document + paragraphs + open session + pdf blob
   useEffect(() => {
@@ -56,10 +83,10 @@ export default function Reader() {
         if (!active) return
         setDocument(doc)
         setParagraphs(paragraphList.items)
-        const session = await learningApi.createSession(id, true)
+        const session = await openSession(id)
         if (!active) return
         setSessionId(session.id)
-        setThreshold(session.initial_threshold)
+        setThreshold(session.reused ? (user?.threshold ?? session.initial_threshold) : session.initial_threshold)
         const blob = await docs.fetchPdfBlob(id)
         if (active) setPdfUrl(URL.createObjectURL(blob))
       } catch (err) {
@@ -79,12 +106,16 @@ export default function Reader() {
     }
   }, [pdfUrl])
 
-  // event SDK lifecycle
+  // event SDK lifecycle. Keyed on the user id and reading speed, not the user
+  // object: saving the threshold after a popup replaces the user object, and the
+  // SDK must not be torn down (and lose its dwell/revisit state) for that.
+  const userId = user?.id
+  const readingSpeedWpm = user?.reading_speed_wpm
   useEffect(() => {
-    if (!sessionId || !user) return
+    if (!sessionId || !userId) return
     const sdk = new EventSdk({
       sessionId,
-      readingSpeedWpm: user.reading_speed_wpm,
+      readingSpeedWpm: readingSpeedWpm ?? 230,
       onDwellProgress: (paragraphId, payload) => {
         evaluateRef.current(paragraphId, payload.ratio)
       },
@@ -93,11 +124,16 @@ export default function Reader() {
       },
     })
     sdkRef.current = sdk
+    // Paragraphs rendered before this SDK existed (or under a previous one) are
+    // not re-attached by React, so observe them explicitly.
+    for (const [paragraphId, element] of paragraphRefs.current) {
+      sdk.observeParagraph(paragraphId, element, wordCountsRef.current.get(paragraphId) ?? 0)
+    }
     return () => {
       sdk.dispose()
       sdkRef.current = null
     }
-  }, [sessionId, user])
+  }, [sessionId, userId, readingSpeedWpm])
 
   /**
    * Score a paragraph from ALL live behaviour signals (not just dwell) and fire
@@ -107,7 +143,9 @@ export default function Reader() {
     (paragraphId: string, dwellRatio: number) => {
       if (!adaptive) return
       const paragraph = paragraphs.find((p) => p.id === paragraphId)
-      if (!paragraph) return
+      // Headings, author lines, captions have no support content and a tiny
+      // expected reading time, so they hit the dwell cap at once: never score them.
+      if (!paragraph || !paragraph.is_prose) return
       const live = sdkRef.current?.liveState
       const revisits = Math.min(live?.revisits.get(paragraphId) ?? 0, 2)
       const selections = Math.min(live?.selections.get(paragraphId)?.count ?? 0, 2)
@@ -127,12 +165,20 @@ export default function Reader() {
         ...prev,
         [paragraphId]: { score: signal.score, dwellRatio, reason: describeSignals(options) },
       }))
-      if (activePopupRef.current || shownPopups.current.has(paragraphId)) return
-      if (thresholdForPopup(signal, threshold)) {
-        activePopupRef.current = true
-        shownPopups.current.add(paragraphId)
-        setPopupParagraph(paragraph)
+      latestScores.current.set(paragraphId, signal.score)
+      if (activePopupRef.current || !thresholdForPopup(signal, threshold)) return
+      // C5: at most one popup at a time, once per paragraph, and for the
+      // highest-scoring paragraph over the threshold, not the first one to cross it.
+      let best: { id: string; score: number } | null = null
+      for (const [candidateId, score] of latestScores.current) {
+        if (shownPopups.current.has(candidateId) || score < threshold) continue
+        if (!best || score > best.score) best = { id: candidateId, score }
       }
+      const target = best && paragraphs.find((p) => p.id === best.id)
+      if (!target) return
+      activePopupRef.current = true
+      shownPopups.current.add(target.id)
+      setPopupParagraph(target)
     },
     [adaptive, paragraphs, threshold],
   )
@@ -151,6 +197,7 @@ export default function Reader() {
     }
     if (paragraphRefs.current.get(paragraphId) === element) return
     paragraphRefs.current.set(paragraphId, element)
+    wordCountsRef.current.set(paragraphId, wordCount)
     sdkRef.current?.observeParagraph(paragraphId, element, wordCount)
   }, [])
 
@@ -212,6 +259,8 @@ export default function Reader() {
     }
   }
 
+  const activeParagraph = paragraphs.find((p) => p.id === activeParagraphId) ?? null
+
   const overlayRows = useMemo(
     () =>
       paragraphs.map((p) => {
@@ -251,6 +300,18 @@ export default function Reader() {
           aria-pressed={adaptive}
         >
           Adaptive: {adaptive ? 'Bật' : 'Tắt'}
+        </button>
+        <button
+          className="btn"
+          disabled={!activeParagraph?.is_prose || !sessionId}
+          title={
+            activeParagraph?.is_prose
+              ? 'Mở tóm tắt và diễn giải cho đoạn đang xem'
+              : 'Bấm chọn một đoạn văn xuôi để xem hỗ trợ'
+          }
+          onClick={() => activeParagraph && setSupportParagraphId(activeParagraph.id)}
+        >
+          Hỗ trợ đoạn này
         </button>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <span className="muted">Cỡ chữ</span>
