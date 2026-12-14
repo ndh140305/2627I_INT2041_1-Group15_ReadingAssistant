@@ -307,3 +307,33 @@ def test_quiz_two_round_logic(client) -> None:
         json={"session_id": session_id, "paragraph_id": pid, "round_no": 1},
     )
     assert again.status_code == 409
+
+
+def test_dashboard_counts_prose_paragraphs_only(client, db) -> None:
+    """Running the app: "7/54 đoạn đã đọc" counted headings and author lines, while
+    the document had 29 prose paragraphs. Both numbers now cover prose only."""
+    from app.models import Paragraph
+
+    token = register(client, "dashprose@example.com")["access_token"]
+    document_id, paragraphs = _ready_document(client, token)
+    assert len(paragraphs) >= 2
+    heading_id = paragraphs[0]["id"]
+    db.get(Paragraph, heading_id).is_prose = False
+    db.commit()
+    session_id = _open_session(client, token, document_id)
+
+    client.post(
+        f"/api/sessions/{session_id}/events",
+        headers=auth_headers(token),
+        json={
+            "events": [
+                {"type": "visibility", "paragraph_id": heading_id, "value": {"ratio": 0.9}},
+            ]
+        },
+    )
+    dash = client.get(f"/api/sessions/{session_id}/dashboard", headers=auth_headers(token)).json()
+    prose_total = sum(1 for p in paragraphs if p["is_prose"]) - (
+        1 if paragraphs[0]["is_prose"] else 0
+    )
+    assert dash["paragraphs_read"] == 0
+    assert dash["total_paragraphs"] == prose_total

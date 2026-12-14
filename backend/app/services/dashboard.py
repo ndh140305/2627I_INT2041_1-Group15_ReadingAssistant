@@ -18,11 +18,14 @@ READ_VISIBILITY_THRESHOLD = 0.5
 
 
 def _paragraphs_read(db: Session, session: ReadingSession) -> int:
+    # Only prose counts: headings, author lines and captions are not "read" (C7).
     rows = db.execute(
-        select(Event.paragraph_id, Event.value).where(
+        select(Event.paragraph_id, Event.value)
+        .join(Paragraph, Paragraph.id == Event.paragraph_id)
+        .where(
             Event.session_id == session.id,
-            Event.paragraph_id.is_not(None),
             Event.event_type == EventType.visibility,
+            Paragraph.is_prose.is_(True),
         )
     ).all()
     read: set = set()
@@ -50,7 +53,9 @@ def session_dashboard(db: Session, session: ReadingSession) -> dict:
     """Four metrics for the session dashboard (C7), with an empty-state flag."""
     total_paragraphs = (
         db.scalar(
-            select(func.count(Paragraph.id)).where(Paragraph.document_id == session.document_id)
+            select(func.count(Paragraph.id)).where(
+                Paragraph.document_id == session.document_id, Paragraph.is_prose.is_(True)
+            )
         )
         or 0
     )

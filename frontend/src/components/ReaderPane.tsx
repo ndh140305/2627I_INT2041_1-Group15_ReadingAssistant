@@ -1,3 +1,5 @@
+import { useCallback, useRef } from 'react'
+
 import type { Paragraph } from '../api/documents'
 
 type Props = {
@@ -23,6 +25,23 @@ export default function ReaderPane({
   onParagraphRef,
   onParagraphClick,
 }: Props) {
+  // One stable ref callback per paragraph. An inline `ref={(el) => ...}` is a new
+  // function on every render, so React detaches (null) and re-attaches the same
+  // element each time; the event SDK then counted every re-render as a re-read.
+  const latestOnRef = useRef(onParagraphRef)
+  latestOnRef.current = onParagraphRef
+  const wordCounts = useRef(new Map<string, number>())
+  const callbacks = useRef(new Map<string, (element: HTMLElement | null) => void>())
+  const refFor = useCallback((paragraphId: string) => {
+    let callback = callbacks.current.get(paragraphId)
+    if (!callback) {
+      callback = (element) =>
+        latestOnRef.current(paragraphId, element, wordCounts.current.get(paragraphId) ?? 0)
+      callbacks.current.set(paragraphId, callback)
+    }
+    return callback
+  }, [])
+
   return (
     <div className="reader-pane">
       {paragraphs.length === 0 && <p className="muted">Tài liệu chưa có đoạn nào.</p>}
@@ -30,13 +49,13 @@ export default function ReaderPane({
         const level = paragraph.intrinsic_level || ''
         const classes = ['paragraph', level]
         if (highlightedParagraphId === paragraph.id) classes.push('highlight')
-        const wordCount = paragraph.text.split(/\s+/).filter(Boolean).length
+        wordCounts.current.set(paragraph.id, paragraph.text.split(/\s+/).filter(Boolean).length)
         return (
           <article
             key={paragraph.id}
             className={classes.join(' ')}
             data-paragraph-id={paragraph.id}
-            ref={(el) => onParagraphRef(paragraph.id, el, wordCount)}
+            ref={refFor(paragraph.id)}
             onClick={() => onParagraphClick(paragraph)}
             style={{ cursor: 'pointer' }}
           >
