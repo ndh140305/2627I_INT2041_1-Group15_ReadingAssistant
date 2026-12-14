@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -140,42 +139,6 @@ def is_prose(text: str) -> bool:
     return True
 
 
-def _sigmoid(x: float) -> float:
-    if x >= 0:
-        z = math.exp(-x)
-        return 1.0 / (1.0 + z)
-    z = math.exp(x)
-    return z / (1.0 + z)
-
-
-def _surface_probabilities(features: SurfaceFeatures) -> tuple[float, float, float]:
-    """Heuristic stand-in for the trained surface+LR model (fallback tier 2).
-
-    Uses the same 6 features the closed LR consumes. Deterministic; bounded to
-    sensible difficulty ordering. Replaced transparently when a calibrated
-    ``model.joblib`` artifact is available (see difficulty_model.load_predictor).
-    """
-    fk_n = max(0.0, min(1.0, (features.fk + 1.0) / 20.0))
-    fog_n = max(0.0, min(1.0, (features.fog - 3.5) / 15.0))
-    poly_n = max(0.0, min(1.0, features.poly_share / 0.4))
-    long_n = max(0.0, min(1.0, features.long6_share / 0.6))
-    wps_n = max(0.0, min(1.0, (features.words_per_sent - 8.0) / 22.0))
-    ttr_n = max(0.0, min(1.0, (features.ttr - 0.4) / 0.4))
-
-    raw = 0.34 * fk_n + 0.26 * fog_n + 0.16 * poly_n + 0.1 * long_n + 0.1 * wps_n + 0.04 * ttr_n
-    raw = max(0.0, min(1.0, raw))
-
-    # three overlapping logits centred at easy/medium/hard
-    def logit(center: float) -> float:
-        return -((raw - center) ** 2) / 0.02
-
-    e = _sigmoid(logit(0.18) * 4)
-    h = _sigmoid(logit(0.62) * 4)
-    m_score = _sigmoid(logit(0.40) * 4)
-    total = e + m_score + h
-    return e / total, m_score / total, h / total
-
-
 def probabilities_to_output(
     p_easy: float, p_medium: float, p_hard: float, n_words: int, model_used: str
 ) -> dict:
@@ -202,36 +165,77 @@ def probabilities_to_output(
     }
 
 
-def score_paragraph(text: str) -> dict:
-    """Score a single paragraph, returning the §4g output plus is_prose."""
-    prose = is_prose(text)
-    if not prose:
+# --- Fog fallback (plan B6.11): used when no trained model.joblib is available --
+# Raw Gunning Fog, shrunk towards the document median for short paragraphs
+# (D-16), scaled by the Fog bounds of the plan §5 artifact, always confidence
+# "low". The level buckets (12 / 16) are the conventional Fog reading-grade
+# boundaries already used by eval_f1's Fog baseline; they are not fitted (B8).
+FOG_BOUNDS = (3.55, 51.60)
+SHRINK_REF_WORDS = 100
+SHRINK_MIN_ALPHA = 0.25
+FOG_EASY_LT = 12.0
+FOG_MEDIUM_LT = 16.0
+
+
+def fog_score(fog: float) -> float:
+    low, high = FOG_BOUNDS
+    return round(max(0.0, min(1.0, (fog - low) / (high - low))), 4)
+
+
+def _fog_bucket(fog: float) -> str:
+    if fog < FOG_EASY_LT:
+        return "easy"
+    if fog < FOG_MEDIUM_LT:
+        return "medium"
+    return "hard"
+
+
+def shrunk_fog(text: str, document_fog: float | None) -> float:
+    """D-16: ``alpha = clamp(n/100, 0.25, 1)``; ``fog_eff = alpha*fog + (1-alpha)*fog_doc``."""
+    features = extract_features(text)
+    if document_fog is None:
+        return features.fog
+    alpha = max(SHRINK_MIN_ALPHA, min(1.0, features.n_words / SHRINK_REF_WORDS))
+    return alpha * features.fog + (1.0 - alpha) * document_fog
+
+
+def document_fog(texts: list[str]) -> float | None:
+    """Median Fog over the prose paragraphs of a document (None if there are none)."""
+    fogs = sorted(extract_features(t).fog for t in texts if is_prose(t))
+    if not fogs:
+        return None
+    middle = len(fogs) // 2
+    return fogs[middle] if len(fogs) % 2 else (fogs[middle - 1] + fogs[middle]) / 2
+
+
+def score_paragraph(text: str, document_fog: float | None = None) -> dict:
+    """Fog fallback output for one paragraph (§4g fields plus is_prose)."""
+    if not is_prose(text):
         return {
             "is_prose": False,
             "intrinsic_score": None,
             "intrinsic_level": None,
             "intrinsic_confidence": "na",
-            "model_used": "heuristic",
+            "model_used": "fog",
         }
-    features = extract_features(text)
-    p_e, p_m, p_h = _surface_probabilities(features)
-    out = probabilities_to_output(p_e, p_m, p_h, features.n_words, "heuristic")
-    out["is_prose"] = True
-    return out
+    fog = shrunk_fog(text, document_fog)
+    return {
+        "is_prose": True,
+        "intrinsic_score": fog_score(fog),
+        "intrinsic_level": _fog_bucket(fog),
+        "intrinsic_confidence": "low",
+        "model_used": "fog",
+    }
 
 
 def score_paragraphs(texts: list[str]) -> list[dict]:
-    return [score_paragraph(t) for t in texts]
+    doc_fog = document_fog(texts)
+    return [score_paragraph(t, doc_fog) for t in texts]
 
 
 def fog_level(text: str) -> str:
-    """Ultimate fallback: raw Gunning Fog bucketed by fixed bounds."""
-    fog = extract_features(text).fog
-    if fog < 12.0:
-        return "easy"
-    if fog < 16.0:
-        return "medium"
-    return "hard"
+    """Raw (unshrunk) Gunning Fog level; the Fog baseline of eval_f1."""
+    return _fog_bucket(extract_features(text).fog)
 
 
 def difficulty_backend() -> str:
