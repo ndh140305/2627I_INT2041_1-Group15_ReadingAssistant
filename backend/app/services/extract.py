@@ -29,6 +29,7 @@ class TextBlock:
     page_width: float = 0.0
     page_height: float = 0.0
     parts: list[dict] = field(default_factory=list)
+    font_size: float = 0.0  # dominant font size of the block's lines, in points
     # (page_no, band, column): blocks with different flow keys are separated by a
     # page or column break, the only place a paragraph may continue.
     flow: tuple[int, int, int] = (0, 0, 0)
@@ -99,6 +100,48 @@ class _Line:
     line: int = 0
     column: int = 0
     band: int = 0
+    size: float = 0.0  # dominant font size in points
+
+
+def dominant_size(spans: list[tuple[float, int]]) -> float:
+    """Font size carrying the most characters, from ``(size, n_chars)`` pairs.
+
+    Sizes are rounded to 0.1pt; a short superscript or inline symbol in another
+    size does not change the size of a body line.
+    """
+    weights: dict[float, int] = defaultdict(int)
+    for size, n_chars in spans:
+        weights[round(size, 1)] += n_chars
+    if not weights:
+        return 0.0
+    return max(weights, key=lambda size: (weights[size], size))
+
+
+# Lines/blocks whose sizes differ by more than this are different kinds of text
+# (body 10.9pt vs caption 10.0pt vs figure labels 4-7pt in doc01; body 10pt vs
+# footnote 9pt in doc08). Measured jitter inside one paragraph stays well below.
+SIZE_TOLERANCE_PT = 0.5
+SIZE_TOLERANCE_REL = 0.05
+
+
+def _same_size(a: float, b: float) -> bool:
+    if a <= 0 or b <= 0:  # unknown size: do not split on it
+        return True
+    return abs(a - b) <= max(SIZE_TOLERANCE_PT, SIZE_TOLERANCE_REL * max(a, b))
+
+
+def _line_sizes(page, textpage) -> dict[tuple[int, int], float]:
+    """Dominant font size per (block, line), keyed like ``get_text("words")``.
+
+    Both views come from the same TextPage, so their block/line numbers match.
+    """
+    sizes: dict[tuple[int, int], float] = {}
+    layout = page.get_text("dict", textpage=textpage)
+    for block_no, block in enumerate(layout["blocks"]):
+        for line_no, line in enumerate(block.get("lines", [])):
+            spans = [(span["size"], len(span["text"].strip())) for span in line["spans"]]
+            sizes[(block_no, line_no)] = dominant_size(spans)
+    return sizes
 
 
 def _page_lines(page) -> tuple[list[_Line], list[tuple]]:
@@ -108,7 +151,9 @@ def _page_lines(page) -> tuple[list[_Line], list[tuple]]:
     one wide block, so block geometry cannot be used for layout detection. Words
     carry their own boxes, which we group by (block, line) to recover real lines.
     """
-    words = page.get_text("words")
+    textpage = page.get_textpage(flags=fitz.TEXTFLAGS_WORDS)
+    words = page.get_text("words", textpage=textpage)
+    sizes = _line_sizes(page, textpage)
     groups: dict[tuple[int, int], list[tuple]] = {}
     for word in words:
         groups.setdefault((word[5], word[6]), []).append(word)
@@ -125,6 +170,7 @@ def _page_lines(page) -> tuple[list[_Line], list[tuple]]:
                 y1=max(w[3] for w in ws),
                 block=key[0],
                 line=key[1],
+                size=sizes.get(key, 0.0),
             )
         )
     return lines, words
@@ -200,7 +246,11 @@ def _is_bottom_page_number(line: _Line, lines: list[_Line], width: float) -> boo
 # --- Paragraphs continuing across a page or column break --------------------
 
 _SENTENCE_END = re.compile(r"[.!?:][\"'”’)\]]*$")
-_CAPTION = re.compile(r"^(?:fig(?:ure)?|table|algorithm|listing)\.?\s*[A-Z]?\d+", re.IGNORECASE)
+# "Figure 3:", "Table 2", "Fig. 4" and sub-figure labels such as "(a) Broad reaching"
+_CAPTION = re.compile(
+    r"^(?:(?:fig(?:ure)?|table|algorithm|listing)\.?\s*[A-Z]?\d+|\([a-z]\)\s)",
+    re.IGNORECASE,
+)
 _FOOTNOTE = re.compile(r"^(?:[*∗†‡§¶]|\d{1,2}(?=[A-Z]))")
 MAX_SKIPPED_BLOCKS = 2
 
@@ -215,34 +265,45 @@ def _looks_like_prose(text: str, min_words: int) -> bool:
     return letters / len(sample) >= 0.65 and digits / len(sample) <= 0.10
 
 
-def _tail_index(blocks: list[TextBlock]) -> int | None:
-    """Last block of a flow segment that could be cut off, skipping footnotes/captions."""
-    for skipped, index in enumerate(range(len(blocks) - 1, -1, -1)):
-        if skipped > MAX_SKIPPED_BLOCKS:
-            break
-        text = blocks[index].text
-        if _FOOTNOTE.match(text) or _CAPTION.match(text) or not _looks_like_prose(text, 3):
-            continue
-        return index
-    return None
-
-
-def _head_index(blocks: list[TextBlock]) -> int | None:
-    """First block of a flow segment that could continue, skipping captions/tables."""
-    for skipped, block in enumerate(blocks):
-        if skipped > MAX_SKIPPED_BLOCKS:
-            break
-        if _CAPTION.match(block.text) or not _looks_like_prose(block.text, 3):
-            continue
-        return skipped
-    return None
-
-
-def _continues(before: str, after: str) -> bool:
+def _skippable(block: TextBlock, body_size: float, *, before_break: bool) -> bool:
+    """Text that may sit between the two halves of a cut paragraph."""
+    text = block.text
+    if before_break and _FOOTNOTE.match(text):
+        return True
     return (
-        not _SENTENCE_END.search(before)
-        and _looks_like_prose(before[-200:], 6)
-        and after[:1].islower()
+        not _same_size(block.font_size, body_size)
+        or bool(_CAPTION.match(text))
+        or not _looks_like_prose(text, 3)
+    )
+
+
+def _edge_index(blocks: list[TextBlock], body_size: float, *, tail: bool) -> int | None:
+    """Index of the block at the break edge that could be (or continue) the cut paragraph.
+
+    Text in another size than the body (figure labels, footnotes) and blocks
+    recognised as captions/footnotes are skipped without limit; at most
+    ``MAX_SKIPPED_BLOCKS`` other body-size blocks (tables, formulas) are skipped.
+    """
+    order = range(len(blocks) - 1, -1, -1) if tail else range(len(blocks))
+    skipped_body = 0
+    for index in order:
+        block = blocks[index]
+        if not _skippable(block, body_size, before_break=tail):
+            return index
+        recognised = _CAPTION.match(block.text) or (tail and _FOOTNOTE.match(block.text))
+        if _same_size(block.font_size, body_size) and not recognised:
+            skipped_body += 1
+            if skipped_body > MAX_SKIPPED_BLOCKS:
+                return None
+    return None
+
+
+def _continues(before: TextBlock, after: TextBlock) -> bool:
+    return (
+        not _SENTENCE_END.search(before.text)
+        and _looks_like_prose(before.text[-200:], 6)
+        and after.text[:1].islower()
+        and _same_size(before.font_size, after.font_size)
     )
 
 
@@ -271,6 +332,7 @@ def _merge_blocks(first: TextBlock, second: TextBlock) -> TextBlock:
         page_width=first.page_width,
         page_height=first.page_height,
         parts=(first.parts or [_fragment(first)]) + (second.parts or [_fragment(second)]),
+        font_size=first.font_size,
         flow=first.flow,
     )
 
@@ -279,8 +341,9 @@ def _join_continuations(blocks: list[TextBlock]) -> list[TextBlock]:
     """Re-join a paragraph cut by a page or column break.
 
     Only the edges of consecutive flow segments are considered. The cut paragraph
-    must end mid-sentence and the continuation must start in lower case; up to
-    two footnotes (before the break) and captions/tables (after it) are skipped.
+    must end mid-sentence, the continuation must start in lower case and both
+    must be in the same size; footnotes, captions, tables and figure labels at
+    the break edge are skipped (see ``_edge_index``).
     """
     segments: list[list[TextBlock]] = []
     for block in blocks:
@@ -289,15 +352,16 @@ def _join_continuations(blocks: list[TextBlock]) -> list[TextBlock]:
         else:
             segments.append([block])
 
+    body_size = dominant_size([(block.font_size, len(block.text)) for block in blocks])
     previous: list[TextBlock] | None = None
     for segment in segments:
         if previous is not None:
-            a_index = _tail_index(previous)
-            b_index = _head_index(segment)
+            a_index = _edge_index(previous, body_size, tail=True)
+            b_index = _edge_index(segment, body_size, tail=False)
             if (
                 a_index is not None
                 and b_index is not None
-                and _continues(previous[a_index].text, segment[b_index].text)
+                and _continues(previous[a_index], segment[b_index])
             ):
                 previous[a_index] = _merge_blocks(previous[a_index], segment.pop(b_index))
         if segment:
@@ -403,6 +467,7 @@ def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
                     text=merged,
                     page_no=0,  # filled by caller
                     bbox=bbox,
+                    font_size=dominant_size([(ln.size, len(ln.text)) for ln in current]),
                     flow=(0, first.band, first.column),  # page filled by caller
                 )
             )
@@ -415,6 +480,8 @@ def _merge_lines(lines: list[_Line], median_height: float) -> list[TextBlock]:
                 line.band == prev.band
                 and line.column == prev.column
                 and (line.y0 - prev.y1) <= 1.2 * median_height
+                # a change of size ends the block: footnote, caption, figure label
+                and _same_size(line.size, prev.size)
             )
             if not contiguous:
                 flush()
