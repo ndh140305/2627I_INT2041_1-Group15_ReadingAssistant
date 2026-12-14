@@ -1,6 +1,6 @@
 {
-  "version": "v2",
-  "created": "2026-11-27",
+  "version": "v3",
+  "created": "2026-12-15",
   "encoder": "microsoft/deberta-v3-xsmall",
   "embedding_dim": 384,
   "feature_names": [
@@ -17,15 +17,78 @@
     "medium",
     "hard"
   ],
-  "trained_on": "SetFit/onestop_english (567 docs, human labels) + labels_consensus.csv train split (245 real-PDF paragraphs, two-pass LLM agreement)",
-  "held_out_eval": {
-    "real_pdf_consensus_test_52": 0.69,
-    "onestop_english_test": 0.944
+  "trained_on": "labels_TV2.csv (human labels, annotator TV2), split=train only: 140 prose paragraphs from doc01, doc02, doc03, doc06, doc07, doc08",
+  "labels_sha256": "5a94dc7cac7d6d3aaa5e3f4fc11474e868f6ad8e175e157bb0ed04a5415c2791",
+  "train_level_counts": {
+    "easy": 29,
+    "medium": 28,
+    "hard": 83
   },
+  "hyperparameters": {
+    "C": 0.03,
+    "class_weight": "balanced"
+  },
+  "cv": {
+    "method": "leave-one-document-out on train documents, pooled macro-F1",
+    "best_macro_f1": 0.4781,
+    "grid": [
+      {
+        "C": 0.01,
+        "class_weight": null,
+        "cv_macro_f1": 0.3678
+      },
+      {
+        "C": 0.03,
+        "class_weight": null,
+        "cv_macro_f1": 0.4142
+      },
+      {
+        "C": 0.1,
+        "class_weight": null,
+        "cv_macro_f1": 0.4224
+      },
+      {
+        "C": 0.3,
+        "class_weight": null,
+        "cv_macro_f1": 0.4644
+      },
+      {
+        "C": 1.0,
+        "class_weight": null,
+        "cv_macro_f1": 0.4633
+      },
+      {
+        "C": 0.01,
+        "class_weight": "balanced",
+        "cv_macro_f1": 0.4761
+      },
+      {
+        "C": 0.03,
+        "class_weight": "balanced",
+        "cv_macro_f1": 0.4781
+      },
+      {
+        "C": 0.1,
+        "class_weight": "balanced",
+        "cv_macro_f1": 0.4508
+      },
+      {
+        "C": 0.3,
+        "class_weight": "balanced",
+        "cv_macro_f1": 0.4533
+      },
+      {
+        "C": 1.0,
+        "class_weight": "balanced",
+        "cv_macro_f1": 0.4463
+      }
+    ]
+  },
+  "held_out_eval": "run scripts/eval_f1.py --labels <same file> --split test",
   "confidence_cutoffs": {
     "low_lt": 0.5,
     "high_ge": 0.75,
     "min_words_low": 25
   },
-  "notes": "input = [384 embedding || 6 surface]; frozen DeBERTa; labels are LLM two-pass consensus, NOT human-annotated (see data/corpus_sources.md)"
+  "notes": "input = [384 embedding || 6 surface]; frozen DeBERTa; replaces v2, which was trained on OneStopEnglish + LLM consensus labels (not human)"
 }
