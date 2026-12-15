@@ -17,70 +17,70 @@
     "medium",
     "hard"
   ],
-  "trained_on": "labels_TV2.csv (human labels, annotator TV2), split=train only: 140 prose paragraphs from doc01, doc02, doc03, doc06, doc07, doc08",
-  "labels_sha256": "5a94dc7cac7d6d3aaa5e3f4fc11474e868f6ad8e175e157bb0ed04a5415c2791",
+  "trained_on": "labels_human.csv (human labels, annotator TV2), split=train only: 302 prose paragraphs from doc01, doc02, doc03, doc06, doc07, doc08, voa01, voa02, voa03, voa04, voa06, voa07, voa08, voa09, voa11, voa12, voa13, voa14, voa16, voa17, voa18, voa19, voa21, voa22, voa23, voa24, voa26, voa27, voa28, voa29, voa31, voa32, voa33, voa34, voa36, voa37, voa38, voa39, voa41, voa42, voa43, voa44",
+  "labels_sha256": "a5e55d297a6900d0d7df79aedcffd7323b31683f91bbbd722f1c632afd2a9963",
   "train_level_counts": {
-    "easy": 29,
-    "medium": 28,
+    "easy": 150,
+    "medium": 69,
     "hard": 83
   },
   "hyperparameters": {
-    "C": 0.03,
+    "C": 0.3,
     "class_weight": "balanced"
   },
   "cv": {
     "method": "leave-one-document-out on train documents, pooled macro-F1",
-    "best_macro_f1": 0.4781,
+    "best_macro_f1": 0.6554,
     "grid": [
       {
         "C": 0.01,
         "class_weight": null,
-        "cv_macro_f1": 0.3678
+        "cv_macro_f1": 0.6508
       },
       {
         "C": 0.03,
         "class_weight": null,
-        "cv_macro_f1": 0.4142
+        "cv_macro_f1": 0.6391
       },
       {
         "C": 0.1,
         "class_weight": null,
-        "cv_macro_f1": 0.4224
+        "cv_macro_f1": 0.6475
       },
       {
         "C": 0.3,
         "class_weight": null,
-        "cv_macro_f1": 0.4644
+        "cv_macro_f1": 0.6478
       },
       {
         "C": 1.0,
         "class_weight": null,
-        "cv_macro_f1": 0.4633
+        "cv_macro_f1": 0.6509
       },
       {
         "C": 0.01,
         "class_weight": "balanced",
-        "cv_macro_f1": 0.4761
+        "cv_macro_f1": 0.6483
       },
       {
         "C": 0.03,
         "class_weight": "balanced",
-        "cv_macro_f1": 0.4781
+        "cv_macro_f1": 0.6394
       },
       {
         "C": 0.1,
         "class_weight": "balanced",
-        "cv_macro_f1": 0.4508
+        "cv_macro_f1": 0.6542
       },
       {
         "C": 0.3,
         "class_weight": "balanced",
-        "cv_macro_f1": 0.4533
+        "cv_macro_f1": 0.6554
       },
       {
         "C": 1.0,
         "class_weight": "balanced",
-        "cv_macro_f1": 0.4463
+        "cv_macro_f1": 0.6502
       }
     ]
   },
