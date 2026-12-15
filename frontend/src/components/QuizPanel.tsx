@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import * as learningApi from '../api/learning'
 import type { Quiz, QuizAnswer } from '../api/learning'
@@ -7,6 +7,7 @@ import { once } from '../lib/inflight'
 type Props = {
   sessionId: string
   paragraphId: string
+  paragraphOrdinal?: number
   onClose: () => void
 }
 
@@ -34,7 +35,7 @@ function answerFromExisting(existing: Quiz): QuizAnswer | null {
   }
 }
 
-export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
+export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, onClose }: Props) {
   const [quiz, setQuiz] = useState<Quiz | null>(null)
   const [answer, setAnswer] = useState<string>('')
   const [matching, setMatching] = useState<Record<string, string>>({})
@@ -42,6 +43,7 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
 
   async function loadRound(roundNo: number) {
     setLoading(true)
@@ -91,6 +93,12 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
+  useEffect(() => {
+    if (!loading && quiz?.question_type === 'fill_blank' && !result) {
+      inputRef.current?.focus()
+    }
+  }, [loading, quiz?.id, quiz?.question_type, result])
+
   const canSubmit = (() => {
     if (!quiz || result || submitting) return false
     if (quiz.question_type === 'fill_blank') return answer.trim().length > 0
@@ -122,7 +130,11 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
   return (
     <aside className="support-panel" role="dialog" aria-label="Câu hỏi kiểm tra">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong>Kiểm tra hiểu bài — vòng {quiz?.round_no ?? 1}</strong>
+        <strong>
+          Kiểm tra hiểu bài
+          {paragraphOrdinal != null ? ` (Đoạn ${paragraphOrdinal + 1})` : ''} — vòng{' '}
+          {quiz?.round_no ?? 1}
+        </strong>
         <button className="btn" onClick={onClose}>
           Đóng
         </button>
@@ -137,10 +149,13 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
 
             {quiz.question_type === 'fill_blank' && (
               <input
+                ref={inputRef}
+                type="text"
                 value={answer}
                 disabled={Boolean(result) || submitting}
                 onChange={(e) => setAnswer(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.key !== 'Escape') e.stopPropagation()
                   // Enter submits, like the "Nộp" button; ignored once answered.
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing && canSubmit) {
                     e.preventDefault()
