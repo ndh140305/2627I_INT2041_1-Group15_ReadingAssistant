@@ -123,18 +123,26 @@ export default function Reader() {
         fontIncrease,
       }
       const signal = new BehaviorSignals(paragraph.intrinsic_score, options)
+      const willOpen = thresholdForPopup(signal, threshold)
+      if (debug) {
+        const reason = describeSignals(options) || 'không tín hiệu hành vi'
+        console.debug(
+          `[adaptive] đoạn ${paragraph.ordinal + 1} · score=${signal.score} · ngưỡng=${threshold} · ${reason}` +
+            ` → ${willOpen ? 'đủ ngưỡng' : 'dưới ngưỡng'}`,
+        )
+      }
       setSignals((prev) => ({
         ...prev,
         [paragraphId]: { score: signal.score, dwellRatio, reason: describeSignals(options) },
       }))
       if (activePopupRef.current || shownPopups.current.has(paragraphId)) return
-      if (thresholdForPopup(signal, threshold)) {
+      if (willOpen) {
         activePopupRef.current = true
         shownPopups.current.add(paragraphId)
         setPopupParagraph(paragraph)
       }
     },
-    [adaptive, paragraphs, threshold],
+    [adaptive, paragraphs, threshold, debug],
   )
 
   // Keep the SDK callback pointing at the newest closure (threshold/paragraphs change often).
