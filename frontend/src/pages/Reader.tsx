@@ -77,6 +77,7 @@ export default function Reader() {
   const wordCountsRef = useRef<Map<string, number>>(new Map())
   // Latest behaviour score per prose paragraph, to pick the highest one for the popup (C5).
   const latestScores = useRef<Map<string, number>>(new Map())
+  const completedQuizzes = useRef<Set<string>>(new Set())
 
   // load document + paragraphs + open session + pdf blob
   useEffect(() => {
@@ -330,6 +331,33 @@ export default function Reader() {
     setQuizParagraphId(quizTargetParagraph.id)
   }
 
+  async function handleRetryQuiz() {
+    if (!id || !quizParagraphId) return
+    const goodProse = paragraphs.filter(isGoodQuizParagraph)
+    const currentIdx = goodProse.findIndex((p) => p.id === quizParagraphId)
+    // Prefer moving to the next unquizzed prose paragraph in the document.
+    if (goodProse.length > 1 && currentIdx !== -1) {
+      for (let step = 1; step < goodProse.length; step += 1) {
+        const candidate = goodProse[(currentIdx + step) % goodProse.length]
+        if (!completedQuizzes.current.has(candidate.id)) {
+          setActiveParagraphId(candidate.id)
+          if (candidate.page_no !== page) setPage(candidate.page_no)
+          setQuizParagraphId(candidate.id)
+          return
+        }
+      }
+    }
+    // Otherwise start a fresh reading session so the user can retake the quiz cleanly.
+    try {
+      const fresh = await learningApi.createSession(id, adaptive)
+      window.sessionStorage.setItem(SESSION_KEY_PREFIX + id, fresh.id)
+      completedQuizzes.current.clear()
+      setSessionId(fresh.id)
+    } catch {
+      // ignore session error
+    }
+  }
+
   const overlayRows = useMemo(
     () =>
       paragraphs.map((p) => {
@@ -499,6 +527,8 @@ export default function Reader() {
           paragraphId={quizParagraphId}
           paragraphOrdinal={paragraphs.find((p) => p.id === quizParagraphId)?.ordinal}
           onClose={() => setQuizParagraphId(null)}
+          onRetryQuiz={() => void handleRetryQuiz()}
+          onCompleted={(pid) => completedQuizzes.current.add(pid)}
         />
       )}
 
