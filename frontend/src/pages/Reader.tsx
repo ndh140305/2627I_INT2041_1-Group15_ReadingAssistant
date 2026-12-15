@@ -172,12 +172,20 @@ export default function Reader() {
         fontIncrease,
       }
       const signal = new BehaviorSignals(paragraph.intrinsic_score, options)
+      const willOpen = thresholdForPopup(signal, threshold)
+      if (debug) {
+        const reason = describeSignals(options) || 'không tín hiệu hành vi'
+        console.debug(
+          `[adaptive] đoạn ${paragraph.ordinal + 1} · score=${signal.score} · ngưỡng=${threshold} · ${reason}` +
+            ` → ${willOpen ? 'đủ ngưỡng' : 'dưới ngưỡng'}`,
+        )
+      }
       setSignals((prev) => ({
         ...prev,
         [paragraphId]: { score: signal.score, dwellRatio, reason: describeSignals(options) },
       }))
       latestScores.current.set(paragraphId, signal.score)
-      if (activePopupRef.current || !thresholdForPopup(signal, threshold)) return
+      if (activePopupRef.current || !willOpen) return
       // C5: at most one popup at a time, once per paragraph, and for the
       // highest-scoring paragraph over the threshold, not the first one to cross it.
       let best: { id: string; score: number } | null = null
@@ -191,7 +199,7 @@ export default function Reader() {
       shownPopups.current.add(target.id)
       setPopupParagraph(target)
     },
-    [adaptive, paragraphs, threshold],
+    [adaptive, paragraphs, threshold, debug],
   )
 
   // Keep the SDK callback pointing at the newest closure (threshold/paragraphs change often).
