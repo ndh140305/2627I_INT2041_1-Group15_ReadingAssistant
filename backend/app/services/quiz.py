@@ -79,7 +79,7 @@ class QuizSpec:
 # Round 2 rotates between formats we can build meaningfully from a single sentence.
 # "matching" is only used when the generator supplies real pairs; the fallback
 # cannot invent them, so it is excluded from the rotation.
-_ORDER = [QuestionType.fill_blank, QuestionType.true_false]
+_ORDER = [QuestionType.multiple_choice, QuestionType.true_false, QuestionType.fill_blank]
 
 
 def _from_content(content: Content) -> QuizSpec | None:

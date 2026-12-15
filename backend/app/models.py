@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import enum
 import uuid
@@ -82,6 +82,7 @@ class QuestionType(str, enum.Enum):
     fill_blank = "fill_blank"
     true_false = "true_false"
     matching = "matching"
+    multiple_choice = "multiple_choice"
 
 
 class UserRole(str, enum.Enum):

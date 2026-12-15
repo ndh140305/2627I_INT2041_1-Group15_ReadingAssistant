@@ -69,24 +69,42 @@ def test_fallback_explanation_and_term() -> None:
     assert term.payload["target"]
 
 
-def test_fallback_quiz_builds_fill_blank() -> None:
+def test_fallback_quiz_builds_multiple_choice() -> None:
     paragraph = _paragraph(
-        "Optimization improves estimation accuracy.",
-        ["Optimization improves estimation accuracy."],
+        "Optimization improves estimation accuracy. Models learn from human labels.",
+        ["Optimization improves estimation accuracy.", "Models learn from human labels."],
     )
     quiz = generate._fallback_quiz(paragraph)
     assert quiz.type == ContentType.quiz
-    assert quiz.payload["question_type"] == "fill_blank"
-    assert "_____" in quiz.payload["question"]
-    assert quiz.payload["answer"]
+    assert quiz.payload["question_type"] == "multiple_choice"
+    choices = quiz.payload["options"]["choices"]
+    assert len(choices) == 4
+    assert quiz.payload["answer"] in choices
 
 
 def test_build_from_gemini_rejects_missing_fields() -> None:
     assert generate._build_from_gemini(ContentType.summary, {}, ["s"]) is None
     assert generate._build_from_gemini(ContentType.summary, {"content": "x"}, ["s"]) is not None
     assert generate._build_from_gemini(ContentType.quiz, {"question": "q"}, ["s"]) is None
-    quiz_ok = generate._build_from_gemini(ContentType.quiz, {"question": "q", "answer": "a"}, ["s"])
+    quiz_ok = generate._build_from_gemini(
+        ContentType.quiz,
+        {
+            "question_type": "multiple_choice",
+            "question": "q",
+            "options": {"choices": ["a", "b", "c", "d"]},
+            "answer": "a",
+        },
+        ["s"],
+    )
     assert quiz_ok is not None
+    assert (
+        generate._build_from_gemini(
+            ContentType.quiz,
+            {"question_type": "multiple_choice", "question": "q", "answer": "a"},
+            ["s"],
+        )
+        is None
+    )
     assert generate._build_from_gemini(ContentType.summary, "not-a-dict", ["s"]) is None
 
 

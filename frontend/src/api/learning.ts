@@ -25,7 +25,7 @@ export type Quiz = {
   session_id: string
   paragraph_id: string
   round_no: number
-  question_type: 'fill_blank' | 'true_false' | 'matching'
+  question_type: 'fill_blank' | 'true_false' | 'matching' | 'multiple_choice'
   question: string
   options: Record<string, unknown> | null
   source_sentence: string | null

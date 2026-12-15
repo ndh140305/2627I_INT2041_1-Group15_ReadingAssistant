@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import random
 import re
 import time
 from dataclasses import dataclass
@@ -123,22 +125,68 @@ def _fallback_term(paragraph: Paragraph) -> GeneratedContent:
     )
 
 
+_AUX_WORDS = ("is", "are", "was", "were", "can", "must", "will", "does", "do", "has", "have")
+_GENERIC_DISTRACTORS = [
+    "Đoạn văn hoàn toàn bác bỏ quan điểm và kết quả nêu trên.",
+    "Đoạn văn không đề cập đến chủ đề hoặc bằng chứng nào liên quan.",
+    "Tác giả cho rằng phương pháp này không thể áp dụng trong thực tế.",
+]
+
+
+def _negate_sentence(sentence: str) -> str:
+    words = sentence.split()
+    for idx, word in enumerate(words):
+        if word.lower() in _AUX_WORDS:
+            if idx + 1 < len(words) and words[idx + 1].lower() == "not":
+                words.pop(idx + 1)
+            else:
+                words.insert(idx + 1, "not")
+            return " ".join(words)
+    return f"It is not the case that {sentence[0].lower()}{sentence[1:]}" if sentence else sentence
+
+
 def _fallback_quiz(paragraph: Paragraph) -> GeneratedContent:
     sentences = _sentences(paragraph)
-    source = sentences[0] if sentences else paragraph.text
-    tokens = _WORD.findall(source)
-    candidates = [w for w in tokens if len(w) >= 5 and w.lower() not in _STOP]
-    if not candidates:
-        candidates = tokens or ["content"]
-    blank = max(candidates, key=len)
-    question = source.replace(blank, "_____", 1)
+    if not sentences:
+        sentences = [paragraph.text]
+
+    keywords = set(_keyword(paragraph.text, 6))
+    best_idx = 0
+    best_score = -1
+    for idx, sentence in enumerate(sentences):
+        overlap = sum(1 for w in _WORD.findall(sentence.lower()) if w in keywords)
+        if overlap > best_score:
+            best_score = overlap
+            best_idx = idx
+    source = sentences[best_idx]
+
+    distractors: list[str] = []
+    seen = {source.strip().lower()}
+
+    def _add_distractor(text: str) -> None:
+        cleaned = text.strip()
+        if cleaned and cleaned.lower() not in seen and len(distractors) < 3:
+            seen.add(cleaned.lower())
+            distractors.append(cleaned)
+
+    _add_distractor(_negate_sentence(source))
+    for idx, other in enumerate(sentences):
+        if idx != best_idx:
+            _add_distractor(_negate_sentence(other))
+    for generic in _GENERIC_DISTRACTORS:
+        _add_distractor(generic)
+
+    choices = [source, *distractors[:3]]
+    seed = int(hashlib.sha256(paragraph.text.encode("utf-8")).hexdigest()[:8], 16)
+    random.Random(seed).shuffle(choices)
+
     payload = {
-        "question_type": "fill_blank",
-        "question": question,
-        "options": None,
-        "answer": blank,
+        "question_type": "multiple_choice",
+        "question": "Theo đoạn văn, nhận định nào sau đây là đúng?",
+        "options": {"choices": choices},
+        "answer": source,
     }
-    cites = [{"sentence_ordinal": 0, "quote": source}] if sentences else []
+    cites = [{"sentence_ordinal": best_idx, "quote": source}] if paragraph.sentences else []
     return GeneratedContent(
         type=ContentType.quiz,
         payload=payload,
@@ -168,7 +216,14 @@ _PROMPTS = {
     ContentType.summary: 'Tóm tắt đoạn văn sau trong 2 câu. Trả JSON {"content": str, "citations": [{"quote": str}]}.',
     ContentType.explanation: 'Diễn giải đoạn văn sau đơn giản hơn cho người mới. Trả JSON {"content": str, "citations": [{"quote": str}]}.',
     ContentType.term: 'Chọn một thuật ngữ quan trọng và giải thích ngắn gọn. Trả JSON {"content": str, "target": str, "citations": [{"quote": str}]}.',
-    ContentType.quiz: 'Tạo 1 câu hỏi điền khuyết từ đoạn văn. Trả JSON {"question_type": "fill_blank", "question": str, "answer": str, "citations": [{"quote": str}]}.',
+    ContentType.quiz: (
+        "Tạo 1 câu hỏi đọc hiểu (hỏi ý chính, mục đích hoặc quan hệ nguyên nhân-kết quả, "
+        "không hỏi điền từ) kèm đúng 4 lựa chọn (chỉ 1 đáp án đúng). "
+        'Trả JSON {"question_type": "multiple_choice", "question": str, '
+        '"options": {"choices": [str, str, str, str]}, "answer": str, '
+        '"citations": [{"quote": str}]}. '
+        "Trường answer phải khớp chính xác 1 phần tử trong options.choices."
+    ),
 }
 
 
@@ -281,11 +336,20 @@ def _build_from_gemini(
     if content_type == ContentType.quiz:
         if not data.get("question") or not data.get("answer"):
             return None
+        qtype = data.get("question_type", "multiple_choice")
+        options = data.get("options")
+        answer = data["answer"]
+        if qtype == "multiple_choice":
+            choices = options.get("choices") if isinstance(options, dict) else None
+            if not isinstance(choices, list) or len(choices) < 2:
+                return None
+            if not any(str(c).strip().lower() == str(answer).strip().lower() for c in choices):
+                return None
         payload = {
-            "question_type": data.get("question_type", "fill_blank"),
+            "question_type": qtype,
             "question": data["question"],
-            "options": data.get("options"),
-            "answer": data["answer"],
+            "options": options,
+            "answer": answer,
         }
     else:
         if not data.get("content"):

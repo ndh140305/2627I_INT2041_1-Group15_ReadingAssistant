@@ -54,7 +54,12 @@ test('register, upload, read, support, 2-round quiz and view dashboard', async (
   if (await fillInput.isVisible()) {
     await fillInput.fill('wrong_answer_e2e')
   } else {
-    await quizDialog.getByRole('button', { name: 'Sai' }).click()
+    const distractor = quizDialog.locator('.quiz-option', { hasText: /không|bác bỏ|not/i }).first()
+    if (await distractor.isVisible()) {
+      await distractor.click()
+    } else {
+      await quizDialog.locator('.quiz-option').first().click()
+    }
   }
   await quizDialog.getByRole('button', { name: 'Nộp' }).click()
   await expect(quizDialog.getByText(/Chính xác!|Chưa đúng\./)).toBeVisible()
@@ -71,7 +76,7 @@ test('register, upload, read, support, 2-round quiz and view dashboard', async (
     if (await r2Fill.isVisible()) {
       await r2Fill.fill('comprehension')
     } else {
-      await quizDialog.getByRole('button', { name: 'Đúng' }).click()
+      await quizDialog.locator('.quiz-option').first().click()
     }
     await quizDialog.getByRole('button', { name: 'Nộp' }).click()
     await expect(quizDialog.getByText(/Chính xác!|Chưa đúng\./)).toBeVisible()

@@ -154,6 +154,7 @@ export default function QuizPanel({
     if (!quiz || result || submitting) return false
     if (quiz.question_type === 'fill_blank') return answer.trim().length > 0
     if (quiz.question_type === 'true_false') return answer === 'true' || answer === 'false'
+    if (quiz.question_type === 'multiple_choice') return answer.length > 0
     if (quiz.question_type === 'matching' && quiz.options) {
       const left = (quiz.options as { left?: string[] }).left ?? []
       return left.length > 0 && left.every((k) => Boolean(matching[k]))
@@ -243,6 +244,40 @@ export default function QuizPanel({
                   aria-label="Điền từ còn thiếu"
                   autoFocus={!result}
                 />
+              </div>
+            )}
+
+            {quiz.question_type === 'multiple_choice' && quiz.options && (
+              <div>
+                {((quiz.options as { choices?: string[] }).choices ?? []).map((choice, idx) => {
+                  const letter = String.fromCharCode(65 + idx)
+                  const isSelected = answer === choice
+                  const isCorrectChoice =
+                    result != null &&
+                    String(result.correct_answer ?? '')
+                      .trim()
+                      .toLowerCase() === choice.trim().toLowerCase()
+                  const stateClass = result
+                    ? isCorrectChoice
+                      ? ' correct'
+                      : isSelected && !result.is_correct
+                        ? ' wrong'
+                        : ''
+                    : isSelected
+                      ? ' selected'
+                      : ''
+                  return (
+                    <button
+                      key={choice}
+                      type="button"
+                      disabled={isLocked}
+                      className={`quiz-option${stateClass}`}
+                      onClick={() => setAnswer(choice)}
+                    >
+                      <strong>{letter}.</strong> {choice}
+                    </button>
+                  )
+                })}
               </div>
             )}
 
