@@ -9,6 +9,32 @@ type Props = {
   paragraphId: string
   paragraphOrdinal?: number
   onClose: () => void
+  onRetryQuiz?: () => void
+  onCompleted?: (paragraphId: string) => void
+}
+
+const QUIZ_ANSWER_PREFIX = 'ra.quiz.answer.'
+
+type SavedSubmission = {
+  answer?: string
+  matching?: Record<string, string>
+}
+
+function saveSubmission(quizId: string, data: SavedSubmission) {
+  try {
+    window.sessionStorage.setItem(QUIZ_ANSWER_PREFIX + quizId, JSON.stringify(data))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadSubmission(quizId: string): SavedSubmission | null {
+  try {
+    const raw = window.sessionStorage.getItem(QUIZ_ANSWER_PREFIX + quizId)
+    return raw ? (JSON.parse(raw) as SavedSubmission) : null
+  } catch {
+    return null
+  }
 }
 
 function formatCorrectAnswer(value: unknown): string {
@@ -35,11 +61,19 @@ function answerFromExisting(existing: Quiz): QuizAnswer | null {
   }
 }
 
-export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, onClose }: Props) {
+export default function QuizPanel({
+  sessionId,
+  paragraphId,
+  paragraphOrdinal,
+  onClose,
+  onRetryQuiz,
+  onCompleted,
+}: Props) {
   const [quiz, setQuiz] = useState<Quiz | null>(null)
   const [answer, setAnswer] = useState<string>('')
   const [matching, setMatching] = useState<Record<string, string>>({})
   const [result, setResult] = useState<QuizAnswer | null>(null)
+  const [restoredFromHistory, setRestoredFromHistory] = useState(false)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -49,6 +83,7 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
     setLoading(true)
     setError(null)
     setResult(null)
+    setRestoredFromHistory(false)
     setAnswer('')
     setMatching({})
     try {
@@ -67,7 +102,23 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
             null
           if (picked) {
             setQuiz(picked)
-            setResult(answerFromExisting(picked))
+            const prevResult = answerFromExisting(picked)
+            setResult(prevResult)
+            if (prevResult) {
+              setRestoredFromHistory(true)
+              const saved = loadSubmission(picked.id)
+              if (saved?.answer !== undefined) {
+                setAnswer(saved.answer)
+              } else if (picked.is_correct && picked.answer !== undefined && picked.answer !== null) {
+                setAnswer(
+                  picked.question_type === 'true_false'
+                    ? String(picked.answer)
+                    : formatCorrectAnswer(picked.answer),
+                )
+              }
+              if (saved?.matching) setMatching(saved.matching)
+              if (prevResult.done) onCompleted?.(paragraphId)
+            }
             return
           }
         } catch {
@@ -112,20 +163,29 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
 
   async function submit() {
     if (!quiz || !canSubmit) return
-    let payload: unknown = answer.trim()
+    const trimmed = answer.trim()
+    let payload: unknown = trimmed
     if (quiz.question_type === 'matching') payload = matching
     if (quiz.question_type === 'true_false') payload = answer === 'true'
     setSubmitting(true)
     setError(null)
     try {
       const res = await learningApi.answerQuiz(quiz.id, payload)
+      saveSubmission(quiz.id, {
+        answer: quiz.question_type === 'fill_blank' ? trimmed : answer,
+        matching: quiz.question_type === 'matching' ? matching : undefined,
+      })
+      if (quiz.question_type === 'fill_blank') setAnswer(trimmed)
       setResult(res)
+      if (res.done) onCompleted?.(paragraphId)
     } catch (err) {
       setError((err as { detail?: string }).detail || 'Nộp đáp án thất bại')
     } finally {
       setSubmitting(false)
     }
   }
+
+  const isLocked = Boolean(result) || submitting
 
   return (
     <aside className="support-panel" role="dialog" aria-label="Câu hỏi kiểm tra">
@@ -143,29 +203,47 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
       <div className="stack" style={{ marginTop: 12 }}>
         {loading && <p className="muted">Đang tạo câu hỏi…</p>}
         {error && <p className="error-text">{error}</p>}
+        {restoredFromHistory && (
+          <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
+            Đang hiển thị kết quả bài làm đã nộp trước đó (chỉ xem).
+          </p>
+        )}
         {quiz && (
           <>
             <p>{quiz.question}</p>
 
             {quiz.question_type === 'fill_blank' && (
-              <input
-                ref={inputRef}
-                type="text"
-                value={answer}
-                disabled={Boolean(result) || submitting}
-                onChange={(e) => setAnswer(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Escape') e.stopPropagation()
-                  // Enter submits, like the "Nộp" button; ignored once answered.
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && canSubmit) {
-                    e.preventDefault()
-                    void submit()
+              <div>
+                {result && (
+                  <label htmlFor="quiz-fill-input">Đáp án bạn đã nộp (chỉ xem)</label>
+                )}
+                <input
+                  id="quiz-fill-input"
+                  ref={inputRef}
+                  type="text"
+                  value={answer}
+                  readOnly={isLocked}
+                  style={
+                    isLocked
+                      ? { background: 'var(--surface-2)', color: 'var(--ink-2)', cursor: 'default' }
+                      : undefined
                   }
-                }}
-                placeholder="Điền từ còn thiếu"
-                aria-label="Điền từ còn thiếu"
-                autoFocus
-              />
+                  onChange={(e) => {
+                    if (!isLocked) setAnswer(e.target.value)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Escape') e.stopPropagation()
+                    // Enter submits, like the "Nộp" button; ignored once answered.
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && canSubmit) {
+                      e.preventDefault()
+                      void submit()
+                    }
+                  }}
+                  placeholder={result ? '(Đã nộp đáp án trước đó)' : 'Điền từ còn thiếu'}
+                  aria-label="Điền từ còn thiếu"
+                  autoFocus={!result}
+                />
+              </div>
             )}
 
             {quiz.question_type === 'true_false' && (
@@ -174,7 +252,7 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
                   <button
                     key={choice}
                     type="button"
-                    disabled={Boolean(result) || submitting}
+                    disabled={isLocked}
                     className={`quiz-option${answer === choice ? ' selected' : ''}`}
                     onClick={() => setAnswer(choice)}
                   >
@@ -190,7 +268,7 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
                   <div key={left} style={{ marginBottom: 8 }}>
                     <label>{left}</label>
                     <select
-                      disabled={Boolean(result) || submitting}
+                      disabled={isLocked}
                       value={matching[left] || ''}
                       onChange={(e) => setMatching((prev) => ({ ...prev, [left]: e.target.value }))}
                     >
@@ -223,7 +301,7 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
                 <p className="error-text" style={{ fontWeight: 600 }}>
                   Chưa đúng.
                 </p>
-                {result.done && result.correct_answer !== undefined && result.correct_answer !== null && (
+                {result.correct_answer !== undefined && result.correct_answer !== null && (
                   <p style={{ fontSize: '0.9rem' }}>
                     Đáp án đúng: <strong>{formatCorrectAnswer(result.correct_answer)}</strong>
                   </p>
@@ -244,9 +322,16 @@ export default function QuizPanel({ sessionId, paragraphId, paragraphOrdinal, on
             {result.done && (
               <>
                 <p className="muted">Đã hoàn tất 2 vòng cho đoạn này.</p>
-                <button className="btn" onClick={onClose}>
-                  Đóng &amp; tiếp tục đọc
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {onRetryQuiz && (
+                    <button className="btn primary" onClick={onRetryQuiz}>
+                      Làm lại (Tạo Quiz mới)
+                    </button>
+                  )}
+                  <button className="btn" onClick={onClose}>
+                    Đóng &amp; tiếp tục đọc
+                  </button>
+                </div>
               </>
             )}
           </div>
