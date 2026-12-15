@@ -17,6 +17,7 @@ Cổng kiểm soát: **B0.2–B0.4 xong trước khi C/D code song song.** B0.5�
 | Content/quiz shape (B0.3) | ✅ chốt — `docs/CONTRACTS/content.md` | mục B0.3 |
 | API v1 (B0.4) | ✅ chốt — `docs/CONTRACTS/api.md` | mục B0.4 |
 | Config/env + phiên bản (B0.6/B0.7) | ✅ chốt — `docs/CONTRACTS/config.md` | mục B0.6 |
+| Eval set & nhãn (B0.5) | ✅ xong — `data/labels/labels_human.csv` (388 đoạn, D-40) | mục B0.5 |
 | Quyết định sản phẩm | ✅ chốt — `docs/DECISIONS.md` | — |
 | Fixtures | ⬜ bổ sung (A tạo trước tuần 3) | mục B0.8 |
 
@@ -129,14 +130,14 @@ Cổng kiểm soát: **B0.2–B0.4 xong trước khi C/D code song song.** B0.5�
 
 **Quy ước chung:** lỗi `{ "detail": "..." }`; danh sách `?limit=&offset=` trả `{ "items": [], "total": 0 }`; thời gian ISO-8601 UTC; id là UUID string; prefix `/api`, không version trong path.
 
-## B0.5 — Eval set & nhãn (chỉ offline, không vào DB runtime)
+## B0.5 — Eval set & nhãn (chỉ offline, không vào DB runtime) — ✅ Xong (D-40)
 
 **Vì sao:** phục vụ báo cáo F1; **cấm** đưa nhãn người vào bảng runtime.
 
-- Giữ 8 tài liệu + nhãn làm eval set; chia 6 train / 2 test theo tài liệu.
-- File nhãn: `data/labels/labels_<annotator>.csv`, cột `paragraph_id,label,annotator,split,notes`.
-- `label ∈ {1,2,3}`; `annotator ∈ {TV2,TV3}`; hai người ghi file riêng.
-- Id ổn định `docNN:pNNN` / `docNN:pNNN:sNN` trong file; map sang UUID khi nạp DB.
+- Eval set gồm **8 bài arXiv** (186 đoạn có nhãn) + **45 bài VOA Learning English** (202 đoạn, public domain, D-31) → tổng **388 đoạn**; chia `train` (302) / `test` (86) **theo nguyên tài liệu** (cột "Tập" của `data/sources.md`, quy tắc D-30).
+- File nhãn cuối: `data/labels/labels_human.csv` (UTF-8 có BOM, đầy đủ cột `paragraph_id,label,annotator,split,notes,text` để CI chấm được khi không có PDF arXiv).
+- `label ∈ {1,2,3}` (= easy/medium/hard); quy trình thực tế ghi nhận tại **D-40** (`docs/DECISIONS.md`) kèm hạn chế không có kappa 2 người độc lập.
+- Id ổn định `docNN:pNNN` / `voaNN:pNNN` trong file; sinh bằng `backend/scripts/export_label_sheet.py`, rubric tại `docs/labels_rubric.md`.
 
 ## B0.6 — Cấu hình & biến môi trường
 

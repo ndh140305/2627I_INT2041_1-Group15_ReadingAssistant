@@ -49,7 +49,9 @@ export class EventSdk {
   private milestoneReached = new Map<string, number>()
   /** How many times each paragraph was left and re-entered the viewport. */
   private revisitCount = new Map<string, number>()
-  private lastVisible = new Set<string>()
+  private seenParagraphs = new Set<string>()
+  private currentlyVisible = new Set<string>()
+  private scrollElement: HTMLElement | null = null
   private selectionCounts = new Map<string, { count: number; text: string }>()
   private fontIncreases = 0
   private tabHiddenDuringReading = 0
@@ -133,17 +135,38 @@ export class EventSdk {
     })
   }
 
+  setScrollElement(element: HTMLElement | null) {
+    if (this.scrollElement === element) return
+    if (this.scrollElement) {
+      this.scrollElement.removeEventListener('scroll', this.handleScroll)
+    }
+    this.scrollElement = element
+    if (this.scrollElement && !this.disposed) {
+      this.scrollElement.addEventListener('scroll', this.handleScroll, { passive: true })
+    }
+  }
+
   private handleScroll = () => {
-    const doc = document.documentElement
-    const scrollable = doc.scrollHeight - window.innerHeight
-    const scrollPct = scrollable > 0 ? Math.min(1, window.scrollY / scrollable) : 0
+    const el = this.scrollElement
+    let scrollPct = 0
+    let viewportPct = 1
+    if (el) {
+      const scrollable = el.scrollHeight - el.clientHeight
+      scrollPct = scrollable > 0 ? Math.min(1, Math.max(0, el.scrollTop / scrollable)) : 0
+      viewportPct = Math.min(1, el.clientHeight / Math.max(1, el.scrollHeight))
+    } else {
+      const doc = document.documentElement
+      const scrollable = doc.scrollHeight - window.innerHeight
+      scrollPct = scrollable > 0 ? Math.min(1, Math.max(0, window.scrollY / scrollable)) : 0
+      viewportPct = Math.min(1, window.innerHeight / Math.max(1, doc.scrollHeight))
+    }
     const progress = Math.abs(scrollPct - this.lastScrollPct)
     if (progress >= 0.02) {
       this.lastScrollPct = scrollPct
       this.push({
         type: 'scroll',
         paragraph_id: null,
-        value: { scroll_pct: round(scrollPct), viewport_pct: round(window.innerHeight / Math.max(1, doc.scrollHeight)) },
+        value: { scroll_pct: round(scrollPct), viewport_pct: round(viewportPct) },
       })
     }
   }
@@ -172,19 +195,20 @@ export class EventSdk {
               value: { visible: entry.isIntersecting, ratio },
             })
             if (entry.intersectionRatio >= 0.5) {
-              if (!this.visibleSince.has(id)) {
+              if (!this.currentlyVisible.has(id)) {
                 this.visibleSince.set(id, Date.now())
                 this.milestoneReached.delete(id)
-                // Re-entering a paragraph already read once = re-read / re-select signal.
-                if (this.lastVisible.has(id)) {
+                // Re-entering a paragraph already seen earlier = re-read signal.
+                if (this.seenParagraphs.has(id)) {
                   const count = (this.revisitCount.get(id) ?? 0) + 1
                   this.revisitCount.set(id, count)
                   this.notifyRepeatRead(id, 0, count)
                 }
+                this.seenParagraphs.add(id)
+                this.currentlyVisible.add(id)
               }
-              this.lastVisible.add(id)
             } else {
-              this.lastVisible.delete(id)
+              this.currentlyVisible.delete(id)
               this.finalizeDwell(id)
             }
           }
@@ -294,6 +318,10 @@ export class EventSdk {
     window.removeEventListener('focus', this.handleFocus)
     window.removeEventListener('blur', this.handleBlur)
     document.removeEventListener('visibilitychange', this.handleVisibility)
+    if (this.scrollElement) {
+      this.scrollElement.removeEventListener('scroll', this.handleScroll)
+      this.scrollElement = null
+    }
     window.removeEventListener('scroll', this.handleScroll)
     window.removeEventListener('online', this.handleOnline)
     document.removeEventListener('selectionchange', this.handleSelectionChange)

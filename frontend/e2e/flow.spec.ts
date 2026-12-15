@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 
 /**
- * Full flow E2E (A9): register -> login -> upload PDF -> read -> quiz -> dashboard.
+ * Full flow E2E (A9): register -> upload PDF -> read -> support -> 2-round quiz -> dashboard.
  * Requires a running backend + frontend (see playwright.config.ts). The test
  * generates a real PDF on the client via a Blob so no fixture file is needed.
  */
-test('register, upload, read and view dashboard', async ({ page }) => {
+test('register, upload, read, support, 2-round quiz and view dashboard', async ({ page }) => {
   const email = `e2e_${Date.now()}@example.com`
   const password = 'password123'
 
@@ -35,10 +35,69 @@ test('register, upload, read and view dashboard', async ({ page }) => {
   await expect(page).toHaveURL(/\/documents\/.+\/read/)
   await expect(page.getByText(/Đoạn 1/)).toBeVisible()
 
+  // Select the first paragraph and open SupportPanel
+  await page.locator('article[data-paragraph-id]').first().click()
+  await page.getByRole('button', { name: 'Hỗ trợ đoạn này' }).click()
+  const supportDialog = page.getByRole('dialog', { name: 'Hỗ trợ đọc' })
+  await expect(supportDialog).toBeVisible()
+  await expect(supportDialog.getByText('Đang tạo nội dung…')).toBeHidden({ timeout: 20_000 })
+
+  // Open 2-round Quiz via the dedicated toolbar button
+  await page.getByRole('button', { name: 'Làm bài kiểm tra (Quiz)' }).first().click()
+  const quizDialog = page.getByRole('dialog', { name: 'Câu hỏi kiểm tra' })
+  await expect(quizDialog).toBeVisible()
+  await expect(quizDialog.getByText(/Kiểm tra hiểu bài.*vòng 1/)).toBeVisible()
+  await expect(quizDialog.getByText('Đang tạo câu hỏi…')).toBeHidden({ timeout: 20_000 })
+
+  // Round 1: submit a deliberate wrong answer to trigger Round 2
+  const fillInput = quizDialog.getByLabel('Điền từ còn thiếu')
+  if (await fillInput.isVisible()) {
+    await fillInput.fill('wrong_answer_e2e')
+  } else {
+    await quizDialog.getByRole('button', { name: 'Sai' }).click()
+  }
+  await quizDialog.getByRole('button', { name: 'Nộp' }).click()
+  await expect(quizDialog.getByText(/Chính xác!|Chưa đúng\./)).toBeVisible()
+
+  // Round 2 (when Round 1 was wrong)
+  const round2Btn = quizDialog.getByRole('button', { name: /Thử vòng 2/ })
+  if (await round2Btn.isVisible()) {
+    await expect(quizDialog.getByText(/Câu nguồn:/)).toBeVisible()
+    await round2Btn.click()
+    await expect(quizDialog.getByText(/Kiểm tra hiểu bài.*vòng 2/)).toBeVisible()
+    await expect(quizDialog.getByText('Đang tạo câu hỏi…')).toBeHidden({ timeout: 20_000 })
+
+    const r2Fill = quizDialog.getByLabel('Điền từ còn thiếu')
+    if (await r2Fill.isVisible()) {
+      await r2Fill.fill('comprehension')
+    } else {
+      await quizDialog.getByRole('button', { name: 'Đúng' }).click()
+    }
+    await quizDialog.getByRole('button', { name: 'Nộp' }).click()
+    await expect(quizDialog.getByText(/Chính xác!|Chưa đúng\./)).toBeVisible()
+    await expect(quizDialog.getByText('Đã hoàn tất 2 vòng cho đoạn này.')).toBeVisible()
+  }
+  await quizDialog.getByRole('button', { name: 'Đóng' }).first().click()
+  await expect(quizDialog).toBeHidden()
+
+  // Re-opening Quiz on the same paragraph should load existing quiz instead of 409 error
+  await page.getByRole('button', { name: 'Làm bài kiểm tra (Quiz)' }).first().click()
+  await expect(quizDialog).toBeVisible()
+  await expect(quizDialog.getByText('Vòng này đã tồn tại')).toHaveCount(0)
+  await expect(quizDialog.getByText(/Chính xác!|Chưa đúng\./)).toBeVisible()
+  await quizDialog.getByRole('button', { name: 'Đóng' }).first().click()
+  await expect(quizDialog).toBeHidden()
+
+  // Verify Dashboard reflects the session activity
   await page.getByRole('link', { name: '← Quay lại' }).click()
   await expect(page).toHaveURL(/\/library/)
   await page.getByRole('link', { name: 'Tiến độ' }).click()
+  await expect(page).toHaveURL(/\/dashboard/)
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await expect(page.getByText('Đoạn đã đọc')).toBeVisible()
+  await expect(page.getByText('Tỉ lệ đúng')).toBeVisible()
+  await expect(page.getByText('Thuật ngữ đã tra')).toBeVisible()
+  await expect(page.getByText('Đoạn chưa nắm')).toBeVisible()
 })
 
 function buildMinimalPdf(): string {

@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import * as authApi from '../api/auth'
@@ -19,21 +19,26 @@ import { BehaviorSignals, describeSignals, thresholdForPopup, type SignalSnapsho
 const SESSION_KEY_PREFIX = 'ra.session.'
 const SESSION_RESUME_MS = 2 * 60 * 60 * 1000
 
-async function openSession(documentId: string) {
+async function openSession(documentId: string, adaptiveEnabled: boolean) {
   const key = SESSION_KEY_PREFIX + documentId
   const saved = window.sessionStorage.getItem(key)
   if (saved) {
     try {
       const session = await learningApi.getSession(saved)
       const age = Date.now() - new Date(session.started_at).getTime()
-      if (session.document_id === documentId && !session.ended_at && age < SESSION_RESUME_MS) {
+      if (
+        session.document_id === documentId &&
+        !session.ended_at &&
+        age < SESSION_RESUME_MS &&
+        session.adaptive_enabled === adaptiveEnabled
+      ) {
         return { ...session, reused: true }
       }
     } catch {
       // gone or not ours: open a new one
     }
   }
-  const session = await learningApi.createSession(documentId, true)
+  const session = await learningApi.createSession(documentId, adaptiveEnabled)
   window.sessionStorage.setItem(key, session.id)
   return { ...session, reused: false }
 }
@@ -42,12 +47,13 @@ export default function Reader() {
   const { id } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
   const debug = searchParams.get('debug') === '1'
+  const initialAdaptive = searchParams.get('adaptive') !== '0'
   const { user, setUser } = useAuth()
 
   const [document, setDocument] = useState<DocumentItem | null>(null)
   const [paragraphs, setParagraphs] = useState<Paragraph[]>([])
   const [sessionId, setSessionId] = useState<string | null>(null)
-  const [adaptive, setAdaptive] = useState(true)
+  const [adaptive, setAdaptive] = useState(initialAdaptive)
   const [fontSize, setFontSize] = useState(16)
   const [zoom, setZoom] = useState(1)
   const [page, setPage] = useState(1)
@@ -55,6 +61,7 @@ export default function Reader() {
   const [error, setError] = useState<string | null>(null)
   const [activeParagraphId, setActiveParagraphId] = useState<string | null>(null)
   const [highlightParagraphId, setHighlightParagraphId] = useState<string | null>(null)
+  const [highlightQuote, setHighlightQuote] = useState<string | null>(null)
 
   const [popupParagraph, setPopupParagraph] = useState<Paragraph | null>(null)
   const [supportParagraphId, setSupportParagraphId] = useState<string | null>(null)
@@ -63,12 +70,14 @@ export default function Reader() {
   const [threshold, setThreshold] = useState(user?.threshold ?? 4)
 
   const sdkRef = useRef<EventSdk | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const shownPopups = useRef<Set<string>>(new Set())
   const activePopupRef = useRef(false)
   const paragraphRefs = useRef<Map<string, HTMLElement>>(new Map())
   const wordCountsRef = useRef<Map<string, number>>(new Map())
   // Latest behaviour score per prose paragraph, to pick the highest one for the popup (C5).
   const latestScores = useRef<Map<string, number>>(new Map())
+  const completedQuizzes = useRef<Set<string>>(new Set())
 
   // load document + paragraphs + open session + pdf blob
   useEffect(() => {
@@ -83,9 +92,10 @@ export default function Reader() {
         if (!active) return
         setDocument(doc)
         setParagraphs(paragraphList.items)
-        const session = await openSession(id)
+        const session = await openSession(id, initialAdaptive)
         if (!active) return
         setSessionId(session.id)
+        setAdaptive(session.adaptive_enabled)
         setThreshold(session.reused ? (user?.threshold ?? session.initial_threshold) : session.initial_threshold)
         const blob = await docs.fetchPdfBlob(id)
         if (active) setPdfUrl(URL.createObjectURL(blob))
@@ -124,6 +134,7 @@ export default function Reader() {
       },
     })
     sdkRef.current = sdk
+    sdk.setScrollElement(scrollContainerRef.current)
     // Paragraphs rendered before this SDK existed (or under a previous one) are
     // not re-attached by React, so observe them explicitly.
     for (const [paragraphId, element] of paragraphRefs.current) {
@@ -249,17 +260,103 @@ export default function Reader() {
     })
   }
 
+  const handleScrollRef = useCallback((element: HTMLDivElement | null) => {
+    scrollContainerRef.current = element
+    sdkRef.current?.setScrollElement(element)
+  }, [])
+
+  async function handleToggleAdaptive() {
+    const next = !adaptive
+    setAdaptive(next)
+    if (!next) {
+      setPopupParagraph(null)
+      activePopupRef.current = false
+    }
+    if (!id) return
+    try {
+      const nextSession = await learningApi.createSession(id, next)
+      window.sessionStorage.setItem(SESSION_KEY_PREFIX + id, nextSession.id)
+      setSessionId(nextSession.id)
+      shownPopups.current.clear()
+      latestScores.current.clear()
+    } catch {
+      // Keep local adaptive toggle active even if session switch fails
+    }
+  }
+
   function handleCitationClick(quote: string) {
-    const match = paragraphs.find((p) => p.text.includes(quote))
+    const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+    const targetQuote = norm(quote)
+    const match =
+      paragraphs.find((p) => p.text.includes(quote)) ??
+      paragraphs.find((p) => norm(p.text).includes(targetQuote))
     if (match) {
       setHighlightParagraphId(match.id)
+      setHighlightQuote(quote)
+      if (match.page_no !== page) setPage(match.page_no)
       const element = paragraphRefs.current.get(match.id)
       element?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      window.setTimeout(() => setHighlightParagraphId(null), 3000)
+      window.setTimeout(() => {
+        setHighlightParagraphId(null)
+        setHighlightQuote(null)
+      }, 3000)
     }
   }
 
   const activeParagraph = paragraphs.find((p) => p.id === activeParagraphId) ?? null
+  const isGoodQuizParagraph = (p: Paragraph) =>
+    p.is_prose && !/@/.test(p.text) && p.text.split(/\s+/).filter(Boolean).length >= 15
+
+  const quizTargetParagraph = (() => {
+    if (activeParagraph && isGoodQuizParagraph(activeParagraph)) return activeParagraph
+    const goodProse = paragraphs.filter(isGoodQuizParagraph)
+    if (goodProse.length > 0) {
+      if (activeParagraph) {
+        const after = goodProse.find((p) => p.ordinal >= activeParagraph.ordinal)
+        if (after) return after
+        return goodProse[goodProse.length - 1]
+      }
+      return goodProse[0]
+    }
+    if (activeParagraph?.is_prose) return activeParagraph
+    return paragraphs.find((p) => p.is_prose) ?? null
+  })()
+
+  function handleOpenQuiz() {
+    if (!quizTargetParagraph || !sessionId) return
+    setPopupParagraph(null)
+    activePopupRef.current = false
+    setSupportParagraphId(null)
+    setActiveParagraphId(quizTargetParagraph.id)
+    setQuizParagraphId(quizTargetParagraph.id)
+  }
+
+  async function handleRetryQuiz() {
+    if (!id || !quizParagraphId) return
+    const goodProse = paragraphs.filter(isGoodQuizParagraph)
+    const currentIdx = goodProse.findIndex((p) => p.id === quizParagraphId)
+    // Prefer moving to the next unquizzed prose paragraph in the document.
+    if (goodProse.length > 1 && currentIdx !== -1) {
+      for (let step = 1; step < goodProse.length; step += 1) {
+        const candidate = goodProse[(currentIdx + step) % goodProse.length]
+        if (!completedQuizzes.current.has(candidate.id)) {
+          setActiveParagraphId(candidate.id)
+          if (candidate.page_no !== page) setPage(candidate.page_no)
+          setQuizParagraphId(candidate.id)
+          return
+        }
+      }
+    }
+    // Otherwise start a fresh reading session so the user can retake the quiz cleanly.
+    try {
+      const fresh = await learningApi.createSession(id, adaptive)
+      window.sessionStorage.setItem(SESSION_KEY_PREFIX + id, fresh.id)
+      completedQuizzes.current.clear()
+      setSessionId(fresh.id)
+    } catch {
+      // ignore session error
+    }
+  }
 
   const overlayRows = useMemo(
     () =>
@@ -288,7 +385,7 @@ export default function Reader() {
   }
 
   return (
-    <div>
+    <div className="reader-shell">
       <div className="reader-toolbar">
         <Link className="btn" to="/library">
           ← Quay lại
@@ -296,7 +393,7 @@ export default function Reader() {
         <strong>{document?.title ?? 'Đang tải…'}</strong>
         <button
           className={`btn${adaptive ? ' active-toggle' : ''}`}
-          onClick={() => setAdaptive((a) => !a)}
+          onClick={() => void handleToggleAdaptive()}
           aria-pressed={adaptive}
         >
           Adaptive: {adaptive ? 'Bật' : 'Tắt'}
@@ -312,6 +409,18 @@ export default function Reader() {
           onClick={() => activeParagraph && setSupportParagraphId(activeParagraph.id)}
         >
           Hỗ trợ đoạn này
+        </button>
+        <button
+          className="btn primary"
+          disabled={!quizTargetParagraph || !sessionId}
+          title={
+            quizTargetParagraph
+              ? `Làm bài kiểm tra 2 vòng cho Đoạn ${quizTargetParagraph.ordinal + 1}`
+              : 'Tài liệu chưa có đoạn văn xuôi để tạo quiz'
+          }
+          onClick={handleOpenQuiz}
+        >
+          Làm bài kiểm tra (Quiz)
         </button>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <span className="muted">Cỡ chữ</span>
@@ -370,14 +479,20 @@ export default function Reader() {
           fontSize={fontSize}
           activeParagraphId={activeParagraphId}
           highlightedParagraphId={highlightParagraphId}
+          highlightedQuote={highlightQuote}
+          scrollRef={handleScrollRef}
           onParagraphRef={handleParagraphRef}
           onParagraphClick={handleParagraphClick}
+          onOpenQuiz={quizTargetParagraph && sessionId ? handleOpenQuiz : undefined}
+          quizTargetOrdinal={quizTargetParagraph?.ordinal}
         />
       </div>
 
       {popupParagraph && (
         <div className="popup" role="dialog" aria-label="Gợi ý hỗ trợ">
-          <p style={{ marginTop: 0 }}>Đoạn này có vẻ khó. Bạn cần hỗ trợ?</p>
+          <p style={{ marginTop: 0 }}>
+            <strong>Đoạn {popupParagraph.ordinal + 1}</strong> có vẻ khó. Bạn cần hỗ trợ?
+          </p>
           <div className="popup-actions">
             <button className="btn primary" onClick={() => respondPopup('yes')}>
               Có
@@ -396,9 +511,11 @@ export default function Reader() {
         <SupportPanel
           sessionId={sessionId}
           paragraphId={supportParagraphId}
-          onClose={() => {
+          onClose={() => setSupportParagraphId(null)}
+          onOpenQuiz={() => {
+            const targetId = supportParagraphId
             setSupportParagraphId(null)
-            setQuizParagraphId(supportParagraphId)
+            setQuizParagraphId(targetId)
           }}
           onCitationClick={handleCitationClick}
         />
@@ -408,7 +525,10 @@ export default function Reader() {
         <QuizPanel
           sessionId={sessionId}
           paragraphId={quizParagraphId}
+          paragraphOrdinal={paragraphs.find((p) => p.id === quizParagraphId)?.ordinal}
           onClose={() => setQuizParagraphId(null)}
+          onRetryQuiz={() => void handleRetryQuiz()}
+          onCompleted={(pid) => completedQuizzes.current.add(pid)}
         />
       )}
 

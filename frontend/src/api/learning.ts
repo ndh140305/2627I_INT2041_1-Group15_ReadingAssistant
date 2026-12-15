@@ -30,6 +30,7 @@ export type Quiz = {
   options: Record<string, unknown> | null
   source_sentence: string | null
   is_correct: boolean | null
+  answer?: unknown
 }
 
 export type QuizAnswer = {
@@ -72,6 +73,12 @@ export function postEvents(sessionId: string, events: EventPayload[]) {
 
 export function getDashboard(sessionId: string) {
   return apiRequest<Dashboard>(`/api/sessions/${sessionId}/dashboard`)
+}
+
+export function listQuizzes(sessionId: string, paragraphId: string) {
+  return apiRequest<Quiz[]>(
+    `/api/quizzes?session_id=${encodeURIComponent(sessionId)}&paragraph_id=${encodeURIComponent(paragraphId)}`,
+  )
 }
 
 export function createQuiz(sessionId: string, paragraphId: string, roundNo: number) {

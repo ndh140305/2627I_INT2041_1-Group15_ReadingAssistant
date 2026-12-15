@@ -45,7 +45,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 ROOT = Path(__file__).resolve().parents[2]
 ANNOTATOR = "TV2"
 SHEET_COLUMNS = ["paragraph_id", "label", "annotator", "split", "notes", "text"]
-_DOC_ID = re.compile(r"^(doc\d{2})", re.IGNORECASE)
+_DOC_ID = re.compile(r"^((?:doc|voa)\d{2})", re.IGNORECASE)
+_BLANK_LINES = re.compile(r"\n\s*\n")
 _SPLITS = {"train", "test"}
 
 
@@ -62,10 +63,10 @@ class EvalParagraph:
 
 
 def doc_id_from_stem(stem: str) -> str:
-    """``doc03_arxiv_2611.05374`` -> ``doc03``."""
+    """``doc03_arxiv_2611.05374`` -> ``doc03``; ``voa12_nasa-...`` -> ``voa12``."""
     match = _DOC_ID.match(stem)
     if not match:
-        raise ValueError(f"PDF name must start with docNN: {stem}")
+        raise ValueError(f"file name must start with docNN or voaNN: {stem}")
     return match.group(1).lower()
 
 
@@ -131,16 +132,47 @@ def paragraphs_from_pdf(path: Path, split: str, max_pages: int) -> list[EvalPara
     return rows
 
 
+def paragraphs_from_text(path: Path, split: str) -> list[EvalParagraph]:
+    """Read a reflowed plain-text source (e.g. VOA ``*.txt``) separated by blank lines."""
+    from app.services.difficulty import is_prose
+
+    doc = doc_id_from_stem(path.stem)
+    raw = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    blocks = [" ".join(block.split()) for block in _BLANK_LINES.split(raw)]
+    rows = []
+    for ordinal, text in enumerate(block for block in blocks if block):
+        rows.append(
+            EvalParagraph(
+                id=paragraph_id(doc, ordinal),
+                doc=doc,
+                ordinal=ordinal,
+                page_no=1,
+                split=split,
+                is_prose=is_prose(text),
+                text=text,
+                text_sha1=text_sha1(text),
+            )
+        )
+    return rows
+
+
 def load_corpus(raw_dir: Path, splits: dict[str, str], max_pages: int) -> list[EvalParagraph]:
-    pdfs = sorted(raw_dir.glob("*.pdf"))
-    if not pdfs:
-        raise FileNotFoundError(f"no PDF in {raw_dir}")
+    files = sorted(
+        path
+        for path in raw_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in {".pdf", ".txt"}
+    )
+    if not files:
+        raise FileNotFoundError(f"no PDF or TXT in {raw_dir}")
     rows: list[EvalParagraph] = []
-    for pdf in pdfs:
-        doc = doc_id_from_stem(pdf.stem)
+    for path in files:
+        doc = doc_id_from_stem(path.stem)
         if doc not in splits:
-            raise ValueError(f"{pdf.name}: {doc} has no split in data/sources.md")
-        rows.extend(paragraphs_from_pdf(pdf, splits[doc], max_pages))
+            raise ValueError(f"{path.name}: {doc} has no split in data/sources.md")
+        if path.suffix.lower() == ".pdf":
+            rows.extend(paragraphs_from_pdf(path, splits[doc], max_pages))
+        else:
+            rows.extend(paragraphs_from_text(path, splits[doc]))
     return rows
 
 
@@ -197,6 +229,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--raw", type=Path, default=ROOT / "data" / "raw")
     parser.add_argument("--sources", type=Path, default=ROOT / "data" / "sources.md")
     parser.add_argument("--out", type=Path, default=ROOT / "data" / "labels")
+    parser.add_argument(
+        "--sheet-out",
+        type=Path,
+        default=None,
+        help="write only a single shuffled CSV sheet to this path (leaves other sheets untouched)",
+    )
     parser.add_argument("--max-pages", type=int, default=8, help="keep pages 1..N of each PDF")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--recheck-share", type=float, default=0.10)
@@ -211,6 +249,18 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = load_corpus(args.raw, read_splits(args.sources), args.max_pages)
     sheet = shuffled_sheet(rows, seed=args.seed)
+
+    if args.sheet_out is not None:
+        args.sheet_out.parent.mkdir(parents=True, exist_ok=True)
+        write_sheet(sheet, args.sheet_out, overwrite=args.overwrite)
+        train_n = sum(1 for r in sheet if r.split == "train")
+        test_n = sum(1 for r in sheet if r.split == "test")
+        print(
+            f"[export] wrote {len(sheet)} prose paragraphs ({train_n} train, {test_n} test) "
+            f"out of {len(rows)} total -> {args.sheet_out}"
+        )
+        return 0
+
     recheck = recheck_sample(sheet, share=args.recheck_share, seed=args.seed + 1)
 
     args.out.mkdir(parents=True, exist_ok=True)
