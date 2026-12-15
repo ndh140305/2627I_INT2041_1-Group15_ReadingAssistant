@@ -46,7 +46,7 @@ test('register, upload, read, support, 2-round quiz and view dashboard', async (
   await page.getByRole('button', { name: 'Làm bài kiểm tra (Quiz)' }).first().click()
   const quizDialog = page.getByRole('dialog', { name: 'Câu hỏi kiểm tra' })
   await expect(quizDialog).toBeVisible()
-  await expect(quizDialog.getByText('Kiểm tra hiểu bài — vòng 1')).toBeVisible()
+  await expect(quizDialog.getByText(/Kiểm tra hiểu bài.*vòng 1/)).toBeVisible()
   await expect(quizDialog.getByText('Đang tạo câu hỏi…')).toBeHidden({ timeout: 20_000 })
 
   // Round 1: submit a deliberate wrong answer to trigger Round 2
@@ -64,7 +64,7 @@ test('register, upload, read, support, 2-round quiz and view dashboard', async (
   if (await round2Btn.isVisible()) {
     await expect(quizDialog.getByText(/Câu nguồn:/)).toBeVisible()
     await round2Btn.click()
-    await expect(quizDialog.getByText('Kiểm tra hiểu bài — vòng 2')).toBeVisible()
+    await expect(quizDialog.getByText(/Kiểm tra hiểu bài.*vòng 2/)).toBeVisible()
     await expect(quizDialog.getByText('Đang tạo câu hỏi…')).toBeHidden({ timeout: 20_000 })
 
     const r2Fill = quizDialog.getByLabel('Điền từ còn thiếu')

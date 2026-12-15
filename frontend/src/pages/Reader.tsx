@@ -303,14 +303,30 @@ export default function Reader() {
   }
 
   const activeParagraph = paragraphs.find((p) => p.id === activeParagraphId) ?? null
-  const quizTargetParagraph =
-    (activeParagraph?.is_prose ? activeParagraph : null) ??
-    paragraphs.find((p) => p.is_prose) ??
-    null
+  const isGoodQuizParagraph = (p: Paragraph) =>
+    p.is_prose && !/@/.test(p.text) && p.text.split(/\s+/).filter(Boolean).length >= 15
+
+  const quizTargetParagraph = (() => {
+    if (activeParagraph && isGoodQuizParagraph(activeParagraph)) return activeParagraph
+    const goodProse = paragraphs.filter(isGoodQuizParagraph)
+    if (goodProse.length > 0) {
+      if (activeParagraph) {
+        const after = goodProse.find((p) => p.ordinal >= activeParagraph.ordinal)
+        if (after) return after
+        return goodProse[goodProse.length - 1]
+      }
+      return goodProse[0]
+    }
+    if (activeParagraph?.is_prose) return activeParagraph
+    return paragraphs.find((p) => p.is_prose) ?? null
+  })()
 
   function handleOpenQuiz() {
     if (!quizTargetParagraph || !sessionId) return
+    setPopupParagraph(null)
+    activePopupRef.current = false
     setSupportParagraphId(null)
+    setActiveParagraphId(quizTargetParagraph.id)
     setQuizParagraphId(quizTargetParagraph.id)
   }
 
@@ -481,6 +497,7 @@ export default function Reader() {
         <QuizPanel
           sessionId={sessionId}
           paragraphId={quizParagraphId}
+          paragraphOrdinal={paragraphs.find((p) => p.id === quizParagraphId)?.ordinal}
           onClose={() => setQuizParagraphId(null)}
         />
       )}
