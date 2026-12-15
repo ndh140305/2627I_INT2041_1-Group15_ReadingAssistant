@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import * as authApi from '../api/auth'
@@ -260,6 +260,16 @@ export default function Reader() {
   }
 
   const activeParagraph = paragraphs.find((p) => p.id === activeParagraphId) ?? null
+  const quizTargetParagraph =
+    (activeParagraph?.is_prose ? activeParagraph : null) ??
+    paragraphs.find((p) => p.is_prose) ??
+    null
+
+  function handleOpenQuiz() {
+    if (!quizTargetParagraph || !sessionId) return
+    setSupportParagraphId(null)
+    setQuizParagraphId(quizTargetParagraph.id)
+  }
 
   const overlayRows = useMemo(
     () =>
@@ -312,6 +322,18 @@ export default function Reader() {
           onClick={() => activeParagraph && setSupportParagraphId(activeParagraph.id)}
         >
           Hỗ trợ đoạn này
+        </button>
+        <button
+          className="btn primary"
+          disabled={!quizTargetParagraph || !sessionId}
+          title={
+            quizTargetParagraph
+              ? `Làm bài kiểm tra 2 vòng cho Đoạn ${quizTargetParagraph.ordinal + 1}`
+              : 'Tài liệu chưa có đoạn văn xuôi để tạo quiz'
+          }
+          onClick={handleOpenQuiz}
+        >
+          Làm bài kiểm tra (Quiz)
         </button>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <span className="muted">Cỡ chữ</span>
@@ -372,6 +394,8 @@ export default function Reader() {
           highlightedParagraphId={highlightParagraphId}
           onParagraphRef={handleParagraphRef}
           onParagraphClick={handleParagraphClick}
+          onOpenQuiz={quizTargetParagraph && sessionId ? handleOpenQuiz : undefined}
+          quizTargetOrdinal={quizTargetParagraph?.ordinal}
         />
       </div>
 
