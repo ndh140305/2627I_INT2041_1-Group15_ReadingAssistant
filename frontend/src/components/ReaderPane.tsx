@@ -9,6 +9,8 @@ type Props = {
   highlightedParagraphId: string | null
   onParagraphRef: (id: string, element: HTMLElement | null, wordCount: number) => void
   onParagraphClick: (paragraph: Paragraph) => void
+  onOpenQuiz?: () => void
+  quizTargetOrdinal?: number
 }
 
 const LEVEL_LABEL: Record<string, string> = {
@@ -24,6 +26,8 @@ export default function ReaderPane({
   highlightedParagraphId,
   onParagraphRef,
   onParagraphClick,
+  onOpenQuiz,
+  quizTargetOrdinal,
 }: Props) {
   // One stable ref callback per paragraph. An inline `ref={(el) => ...}` is a new
   // function on every render, so React detaches (null) and re-attaches the same
@@ -76,6 +80,17 @@ export default function ReaderPane({
           </article>
         )
       })}
+      {paragraphs.length > 0 && onOpenQuiz && (
+        <div className="card" style={{ marginTop: 28, textAlign: 'center' }}>
+          <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
+            Hoàn tất đọc? Kiểm tra mức độ hiểu bài qua Quiz 2 vòng
+            {quizTargetOrdinal != null ? ` (Đoạn ${quizTargetOrdinal + 1})` : ''}.
+          </p>
+          <button className="btn primary" onClick={onOpenQuiz}>
+            Làm bài kiểm tra (Quiz)
+          </button>
+        </div>
+      )}
     </div>
   )
 }
