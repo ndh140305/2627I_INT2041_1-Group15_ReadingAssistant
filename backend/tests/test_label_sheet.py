@@ -197,3 +197,46 @@ def test_eval_f1_reads_the_bom_sheet(corpus, tmp_path: Path) -> None:
 
     loaded = eval_f1.load_rows(path)
     assert {r["paragraph_id"] for r in loaded} == {r["paragraph_id"] for r in rows}
+
+
+def test_export_voa_txt_to_separate_sheet(tmp_path: Path) -> None:
+    raw_easy = tmp_path / "raw_easy"
+    raw_easy.mkdir()
+    (raw_easy / "voa01_sample-one.txt").write_text(
+        f"{_prose(1, 'river')}\n\n{_prose(2, 'forest')}\n", encoding="utf-8"
+    )
+    (raw_easy / "voa05_sample-two.txt").write_text(
+        f"{_prose(1, 'bridge')}\n\nTable 1: short\n", encoding="utf-8"
+    )
+    sources = tmp_path / "sources.md"
+    sources.write_text(
+        SOURCES_MD
+        + "\n## VOA\n| # | File | Tập |\n|---|---|---|\n"
+        + "| voa01 | `voa01_sample-one.txt` | train |\n"
+        + "| voa05 | `voa05_sample-two.txt` | test |\n",
+        encoding="utf-8",
+    )
+    out_csv = tmp_path / "labels" / "labels_voa_draft.csv"
+    assert (
+        sheet.main(
+            [
+                "--raw",
+                str(raw_easy),
+                "--sources",
+                str(sources),
+                "--sheet-out",
+                str(out_csv),
+            ]
+        )
+        == 0
+    )
+    assert out_csv.exists()
+    assert not (tmp_path / "labels" / "labels_TV2.csv").exists()
+    rows = _read_sheet(out_csv)
+    assert list(rows[0]) == sheet.SHEET_COLUMNS
+    by_id = {r["paragraph_id"]: r for r in rows}
+    assert set(by_id) == {"voa01:p000", "voa01:p001", "voa05:p000"}
+    assert by_id["voa01:p000"]["split"] == "train"
+    assert by_id["voa01:p001"]["split"] == "train"
+    assert by_id["voa05:p000"]["split"] == "test"
+    assert all(r["label"] == "" and r["notes"] == "" for r in rows)

@@ -41,4 +41,6 @@ backend/.pgtest*/
 backend/data/uploads/
 frontend/test-results/
 LOCAL_REVIEW.md
+notes_local/
+
 
