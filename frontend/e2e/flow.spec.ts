@@ -77,7 +77,15 @@ test('register, upload, read, support, 2-round quiz and view dashboard', async (
     await expect(quizDialog.getByText(/Chính xác!|Chưa đúng\./)).toBeVisible()
     await expect(quizDialog.getByText('Đã hoàn tất 2 vòng cho đoạn này.')).toBeVisible()
   }
-  await quizDialog.getByRole('button', { name: 'Đóng' }).click()
+  await quizDialog.getByRole('button', { name: 'Đóng' }).first().click()
+  await expect(quizDialog).toBeHidden()
+
+  // Re-opening Quiz on the same paragraph should load existing quiz instead of 409 error
+  await page.getByRole('button', { name: 'Làm bài kiểm tra (Quiz)' }).first().click()
+  await expect(quizDialog).toBeVisible()
+  await expect(quizDialog.getByText('Vòng này đã tồn tại')).toHaveCount(0)
+  await expect(quizDialog.getByText(/Chính xác!|Chưa đúng\./)).toBeVisible()
+  await quizDialog.getByRole('button', { name: 'Đóng' }).first().click()
   await expect(quizDialog).toBeHidden()
 
   // Verify Dashboard reflects the session activity
