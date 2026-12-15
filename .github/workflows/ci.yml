@@ -54,11 +54,12 @@ jobs:
           alembic upgrade head
       - name: Test
         run: pytest
-      # B8.4: the gate runs once the human labels (D-17: 400 paragraphs, two
-      # annotators) are committed. Until then it is skipped with a visible
-      # warning instead of failing every pull request on a missing file.
-      - name: Difficulty F1 gate (macro-F1 >= 0.65, D-05/D-18)
+      # B8.4: runs once data/labels/labels_human.csv is committed. Per D-05
+      # ("không đạt 0.65 → ghi là hạn chế trong báo cáo, không chặn demo"),
+      # continue-on-error keeps the report visible without blocking CI/PRs.
+      - name: Difficulty F1 report (target macro-F1 >= 0.65, D-05/D-18)
         if: hashFiles('data/labels/labels_human.csv') != ''
+        continue-on-error: true
         run: |
           python scripts/eval_f1.py \
             --labels ../data/labels/labels_human.csv \
