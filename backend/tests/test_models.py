@@ -1,36 +1,42 @@
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
+from __future__ import annotations
 
-from app.db import Base
-from app.models import Document, Learner, Paragraph, ReadingSession, Sentence
+from sqlalchemy import select
+
+from app.models import Document, Paragraph, ReadingSession, Sentence, User
 
 
-def test_schema_roundtrip() -> None:
-    engine = create_engine("sqlite+pysqlite:///:memory:")
-    Base.metadata.create_all(engine)
+def test_schema_roundtrip(db) -> None:
+    user = User(email="an@example.com", password_hash="x", display_name="An", threshold=4)
+    document = Document(owner_id=None, title="Sample paper", is_single_column=True, split="train")
+    db.add_all([user, document])
+    db.flush()
 
-    with Session(engine) as session:
-        learner = Learner(display_name="An", threshold=4)
-        document = Document(title="Sample paper", is_single_column=True, split="train")
-        session.add_all([learner, document])
-        session.flush()
+    paragraph = Paragraph(document_id=document.id, ordinal=0, text="Hello world.", page_no=1)
+    reading = ReadingSession(user_id=user.id, document_id=document.id)
+    db.add_all([paragraph, reading])
+    db.flush()
 
-        paragraph = Paragraph(document_id=document.id, ordinal=0, text="Hello world.")
-        reading = ReadingSession(learner_id=learner.id, document_id=document.id)
-        session.add_all([paragraph, reading])
-        session.flush()
+    sentence = Sentence(
+        paragraph_id=paragraph.id,
+        ordinal=0,
+        text="Hello world.",
+        char_start=0,
+        char_end=12,
+    )
+    db.add(sentence)
+    db.commit()
 
-        sentence = Sentence(
-            paragraph_id=paragraph.id,
-            ordinal=0,
-            text="Hello world.",
-            char_start=0,
-            char_end=12,
-        )
-        session.add(sentence)
-        session.commit()
+    assert db.scalar(select(User).where(User.id == user.id)) is not None
+    assert db.scalar(select(Paragraph).where(Paragraph.document_id == document.id))
+    assert db.scalar(select(Sentence).where(Sentence.paragraph_id == paragraph.id))
+    assert db.scalar(select(ReadingSession).where(ReadingSession.user_id == user.id))
 
-        assert session.scalar(select(Learner).where(Learner.id == learner.id)) is not None
-        assert session.scalar(select(Paragraph).where(Paragraph.document_id == document.id))
-        assert session.scalar(select(Sentence).where(Sentence.paragraph_id == paragraph.id))
-        assert session.scalar(select(ReadingSession).where(ReadingSession.learner_id == learner.id))
+
+def test_no_legacy_learners_table() -> None:
+    from app.db import Base
+
+    assert "learners" not in Base.metadata.tables
+    assert "users" in Base.metadata.tables
+    assert "refresh_tokens" in Base.metadata.tables
+    assert "ingest_jobs" in Base.metadata.tables
+    assert "contents" in Base.metadata.tables

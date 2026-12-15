@@ -18,6 +18,7 @@
 | Enum | Giá trị |
 |---|---|
 | `difficulty_level` | `easy`, `medium`, `hard` |
+| `intrinsic_confidence` | `low`, `medium`, `high`, `na` |
 | `event_type` | `scroll`, `visibility`, `focus`, `blur`, `tab_visible`, `tab_hidden`, `selection`, `repeat_read`, `font_resize`, `zoom`, `dwell`, `abandon` |
 | `content_type` | `summary`, `explanation`, `quiz`, `term` |
 | `feedback_type` | `helpful`, `not_helpful`, `skipped` |
@@ -56,6 +57,7 @@
 ### `paragraphs`
 - Mới: `page_no` NOT NULL (đồng bộ trang PDF gốc), `bbox` jsonb.
 - `difficulty_level` → **`intrinsic_level`** (điểm máy). **Nhãn người không vào DB runtime**, chỉ ở `data/labels/*.csv`.
+- Mới (D-29): `intrinsic_score` float CHECK 0–1, `intrinsic_confidence` enum `low|medium|high|na`, `model_used` varchar (`deberta+lr|surface+lr|fog`). Đoạn `is_prose=false` → score/level NULL, confidence `na`.
 
 ### `contents` / `suggestions` / `quizzes` / `events` / `logs`
 - Giữ nguyên thiết kế v2 (nội dung sinh theo đoạn ↔ bản ghi hiển thị/lượt làm).

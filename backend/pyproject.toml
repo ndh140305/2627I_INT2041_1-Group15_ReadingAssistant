@@ -5,12 +5,17 @@ src = ["app", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+ignore = [
+    "B008",  # FastAPI Depends()/File() in defaults is the documented pattern
+    "UP038", # keep isinstance tuple form for clarity
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
 
 [tool.ruff.lint.per-file-ignores]
 "alembic/versions/*" = ["E501"]
+"app/services/generate.py" = ["E501"]
 
 [tool.black]
 line-length = 100

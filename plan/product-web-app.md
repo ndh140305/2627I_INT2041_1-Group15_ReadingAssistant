@@ -186,7 +186,7 @@ Nguyên tắc: mỗi workstream có một người dẫn, chịu Definition of D
 ## 12. File thay đổi chính
 
 **Backend**
-- `requirements.txt`: `pyjwt`, `argon2-cffi`, `email-validator` (cho `EmailStr`), `python-multipart`, `slowapi`, `pymupdf`, `spacy`, `textstat`, `wordfreq`, `sumy`, `google-genai`, `scikit-learn`, `rouge-score`.
+- `requirements.txt`: `pyjwt`, `argon2-cffi`, `email-validator` (cho `EmailStr`), `python-multipart`, `slowapi`, `pymupdf`, `spacy`, `sumy`, `google-genai`, `scikit-learn`, `rouge-score`, **`torch` (CPU) + `transformers` + `sentencepiece` + `protobuf`** (D-32: DeBERTa đóng băng); **không** cần `textstat`/`wordfreq` — FK/Fog tự viết, AWL bỏ khỏi đường chính.
 - **spaCy model**: `en_core_web_sm` cài bằng URL wheel trong Dockerfile (không nằm trong `requirements.txt`), cache layer; ghi rõ biến thể để CI không tải lại mỗi lần.
 - `app/config.py`: JWT secret/expiry, upload limits, generation caps, storage root, `JOB_TIMEOUT_MINUTES`.
 - `app/models.py`, `alembic/versions/0002_product_auth_upload.py`.
@@ -287,6 +287,23 @@ OCR bản scan · thanh toán/gói dịch vụ · chia sẻ tài liệu giữa u
 
 ### Chưa implement
 - **Toàn bộ A1–A9 / B1–B8 / C1–C8 / D1–D9** — xem `docs/ASSIGNMENT.md`.
+
+### Sub-plan riêng: xác định "thế nào là khó đọc" (2026-11-13)
+
+- Tách **B6 + B8** thành plan riêng, tự chứa: **`plan/difficulty-subsystem.md`**.
+- Đã đo thật trên 8 PDF trong `data/raw/` (292 đoạn, 8 trang đầu/tài liệu): trung vị **70 từ/đoạn**, **23% đoạn < 40 từ**, chấm điểm **4.4 ms/đoạn** (≈1.76 s cho 400 đoạn).
+- Phát hiện then chốt: chuẩn hoá min–max **theo từng tài liệu** luôn ép đúng 1/3 đoạn thành "khó" (doc04 dễ vẫn 10/28 khó) → **bác bỏ**; chuyển sang thang tuyệt đối cố định học từ train, đã kiểm khái quát hoá trên 2 tài liệu held-out.
+- Chốt thêm **D-14…D-18** (`docs/DECISIONS.md`): bounds tuyệt đối, ngưỡng bằng grid search trên nhãn người, co ngót cho đoạn ngắn, mẫu 400 đoạn/2 người, nghiệm thu macro-F1 ≥ 0.65 + CI.
+- **Đã thử model pretrained thật** trên 292 đoạn: `agentlans/deberta-v3-xsmall-readability-v2` (train có ArXiv abstracts). xsmall ≈ base (r=0.986) nhưng nhanh 2.6×. Model ↔ công thức nhóm chỉ **r=0.690**; model chủ yếu học lại Flesch-Kincaid (r=0.916).
+- **Kiểm chứng trên benchmark có nhãn người (OneStopEnglish, 567 văn bản 3 mức, split theo bài): KHÔNG ĐẠT.** DeBERTa-xsmall macro-F1 **0.587**, Gunning Fog **0.585**, FK 0.562 — đều **dưới ngưỡng 0.65** của D-05. Chỉ **16.4%** bài có thứ tự E<M<A đúng trên cùng nội dung → model phản ứng với chủ đề bề mặt, không với độ phức tạp do người viết kiểm soát. Dataset train của model có nhãn là **trung bình 6 công thức**, không phải nhãn người.
+- Vì vậy **D-20/D-25 đảo ngược**: model zero-shot của bên thứ ba không dùng làm điểm chính (chỉ đối chứng), vì nhãn train của nó là trung bình 6 công thức.
+- **✅ CHỐT (D-23):** `microsoft/deberta-v3-xsmall` **đóng băng** (mean-pool 384 chiều) **+ 6 đặc trưng bề mặt** → **Logistic Regression 3 lớp** train trên 400 nhãn người. Đo trên OneStopEnglish, 10 lần chia theo bài: **0.932 ± 0.013** (embedding+LR), **0.945 ± 0.015** (+đặc trưng bề mặt), **10/10 split vượt 0.65**; chỉ 250 mẫu vẫn 0.927. Đối chứng: zero-shot 0.587, Fog 0.585, đoán bừa 0.172 → chênh 0.587→0.932 chứng minh giá trị nằm ở **nhãn người**, không ở kiến trúc.
+- **D-24** ghi rõ rủi ro chuyển domain: 0.945 là trên bài báo viết lại cùng nội dung; kỳ vọng trên PDF học thuật thật là **0.75–0.85**; bắt buộc đo lại và báo cáo cả hai.
+- **Q1 ĐÃ CHỐT = (b):** bổ sung **tài liệu dễ hơn** (Simple English Wikipedia / VOA Learning English / báo phổ thông) vào tập huấn luyện, giữ arXiv cho lớp khó; mục tiêu ≥130 đoạn/mức; **kiểm soát biến chủ đề** (lấy cùng chủ đề khoa học) để tránh model học "chủ đề" thay vì "độ khó" — thêm task **B8.0**. Kỳ vọng F1 trên dữ liệu thật khi đó: **0.75–0.85** (D-24).
+- **Q2 đang lẫn — đã làm rõ:** "khó" có **3 nghĩa** (A khó đọc bề mặt / B khó hiểu do kiến thức nền / C khó hiểu khi đang đọc). Slice này **chỉ làm A**; B **không đo được**; C thuộc C3/C4. Sản phẩm hiển thị = **A ⊕ C**. Rubric cũ viết "nỗ lực đọc hiểu" gây lẫn A với B — đã sửa thành "nỗ lực đọc câu chữ". **Cần nhóm xác nhận chọn A** (D-27).
+- **Q3 chưa chốt:** có chấp nhận **+1.1 GB** image (torch cài 483 MB, site-packages 856 MB, weights ~280 MB) không. Không chấp nhận → dùng fallback bề mặt + LR (0.741, vẫn vượt 0.65).
+- **D-17 đã sửa:** 400 nhãn giờ **phân tầng theo mức** (~133×3) thay vì "50 đoạn × 8 tài liệu", vì corpus có thêm tài liệu dễ.
+- **Chưa viết code** — slice ở trạng thái ⬜. Tổng **~12.5 ngày công** (14.5 person-days) sau khi thêm B8.0.
 
 ### Tài liệu phân công đã đồng bộ (2026-11-10)
 

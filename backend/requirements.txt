@@ -9,3 +9,26 @@ pytest==8.3.4
 httpx==0.28.1
 ruff==0.8.4
 black==24.10.0
+
+# auth
+pyjwt==2.10.1
+argon2-cffi==23.1.0
+email-validator==2.2.0
+
+# upload / ingest
+python-multipart==0.0.20
+pymupdf==1.25.1
+# sentence segmentation (model en_core_web_sm installed separately in the image)
+spacy==3.8.2
+
+# content generation (Gemini primary, CPU fallback)
+google-genai==1.0.0
+
+# difficulty: surface LR path (always available) + DeBERTa frozen encoder (D-32)
+scikit-learn==1.6.0
+numpy==2.2.1
+joblib==1.4.2
+torch==2.5.1
+transformers==4.47.1
+sentencepiece==0.2.0
+protobuf==5.29.2

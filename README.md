@@ -1,95 +1,149 @@
 # Trợ lý đọc hiểu tài liệu học thuật tiếng Anh — Nhóm 15
 
-Ứng dụng web hỗ trợ sinh viên đọc hiểu tài liệu học thuật tiếng Anh: phát hiện đoạn khó bằng tín hiệu hành vi, gợi ý tóm tắt/giải thích có trích dẫn, kiểm tra mức độ hiểu và dashboard tiến độ.
+Web app hỗ trợ sinh viên đọc hiểu tài liệu học thuật tiếng Anh: **đăng ký/đăng nhập → tải PDF của mình lên → web xử lý → hỗ trợ đọc hiểu thích ứng → quiz → dashboard**.
 
-> **Trạng thái hiện tại (2026-11-10):** repo đang ở **baseline** sau khi reset — chỉ có khung ban đầu (health API + models/schema v1). **Toàn bộ task A1–D9 chưa implement** (xem `docs/ASSIGNMENT.md`). Phần chạy full-stack Docker, auth và upload PDF dưới đây là **mục tiêu** của các task đó, chưa có trong code.
+> **Trạng thái (2026-11-28):** toàn bộ backlog A1–D9 code-complete trên nhánh sản phẩm (xem `plan/product-web-app.md` §18). 62 test backend xanh, E2E Playwright xanh, F1 gate 0.6905. Còn **hai việc cần người thật**: gán nhãn 2 người + kappa (B8.2) và usability 3–5 người (D9).
+
+## Tính năng đã có
+
+- **Auth**: đăng ký/đăng nhập/refresh (rotate + reuse detection)/logout/me; argon2 + JWT; refresh cookie httpOnly.
+- **Ownership**: mọi endpoint tài liệu/phiên kiểm tra `owner_id`; truy cập chéo → 404. Xoá/retry yêu cầu owner chặt (không qua `public`).
+- **Upload PDF**: kiểm tra magic bytes, ≤ `MAX_UPLOAD_MB` (từ chối sớm theo `Content-Length`, stream theo chunk), từ chối scan/encrypted/quá `MAX_PAGES` **đồng bộ** (chạy threadpool, không block event loop); dedupe theo `(owner_id, sha256)`; lưu UUID trên volume.
+- **Ingest job**: `queued→processing→ready`, stage/progress, reaper khi restart, retry idempotent; trích text PyMuPDF theo **word/line**, phát hiện **gutter 2 cột**, tách đoạn/câu bằng **spaCy** (fallback regex) với `page_no`/`bbox`/offset.
+- **Chấm độ khó (B6)**: `intrinsic_score`/`intrinsic_level`/`confidence`/`model_used`. Đường chính DeBERTa đóng băng + 6 đặc trưng + LR (artifact `data/calibration/`); fallback `surface+lr`, rồi `heuristic`, rồi Fog. Lọc đoạn không phải văn xuôi.
+- **Nội dung (D)**: Gemini chính + fallback CPU (rút trích TextRank, quiz template, term); kiểm tra trích câu nguồn (similarity); quota/ngày/user (call + đoạn); cache theo đoạn; sinh top-60 + lazy on-demand.
+- **Thích ứng (C)**: event SDK (scroll/visibility/focus/tab/selection/repeat/font/zoom/dwell/abandon batch atomic, event global có `paragraph_id=null`), dwell vs baseline theo wpm (cap 4.0), **cảnh báo khi đang đọc** (mốc 1/1.5/2.5/3.5×), scoring ở **client** trên **đầy đủ tín hiệu** (dwell, re-visit, bôi đen, đổi cỡ chữ, rời tab) + ngưỡng 3–8 (**persist**), popup 1/lúc 1/đoạn, quiz 2 vòng (chấm `partial`), dashboard 4 chỉ số.
+- **UI (D)**: Reader (**react-pdf** + overlay tô màu theo `bbox`), Support panel (**tóm tắt → diễn giải → thuật ngữ**, citation bấm để cuộn/tô), Quiz 2 vòng, Dashboard, Profile, overlay `?debug=1`.
+- **Tài liệu demo**: mỗi tài khoản tự nhận 5 PDF trong `data/seed/` (1 dễ, 1 khó, 1 công thức, 2 bản 2 cột có hình/bảng) ngay khi đăng nhập — xem `data/seed/README.md`. Đặt `SEED_ENABLED=false` để tắt.
 
 ## Cấu trúc repo
 
 ```
-backend/        FastAPI + SQLAlchemy + Alembic (PostgreSQL) — khung ban đầu
-frontend/       React + TypeScript + Vite — khung ban đầu
-docs/           Quy ước, phân công, hợp đồng, khung báo cáo
-data/           Kho tài liệu nguồn (data/raw/) + metadata (data/sources.md)
-docker-compose.yml   (hiện chỉ có service PostgreSQL)
+backend/        FastAPI + SQLAlchemy + Alembic (PostgreSQL)
+frontend/       React + TypeScript + Vite + React Router + TanStack Query
+docs/           Quy ước, phân công, hợp đồng, schema
+data/           raw/ (PDF nguồn) + fixtures/ + calibration/ + labels/
+docker-compose.yml   db + backend + frontend (nginx)
 ```
 
-## Yêu cầu
+## Chạy native (khuyến nghị cho máy yếu/tầm trung)
 
-- Python 3.10+
-- Node 20+
-- Docker + Docker Compose
+Không cần Docker, không cần Postgres cài sẵn. Ba lựa chọn DB, chọn một:
 
-## Chạy nhanh (baseline hiện tại)
+1. **Postgres nhúng (dev nhanh nhất, offline)** — `pgserver` tạo DB cục bộ, dữ liệu lưu ở
+   `backend/.pgtest` (gitignored).
+2. **Supabase (nhẹ RAM nhất)** — đặt `SUPABASE_DB_URL` trong `backend/.env`.
+3. **Postgres thật** — đặt `DATABASE_URL` trong `backend/.env`.
 
-1) Cấu hình môi trường:
-
-```bash
-cp .env.example .env
-# .env.example hiện chỉ chứa cấu hình PostgreSQL + CORS.
-# Các biến JWT_*, GEMINI_*, MAX_UPLOAD_MB... sẽ được thêm ở task A1/A5.
-```
-
-2) Khởi động PostgreSQL:
-
-```bash
-docker compose up -d db
-```
-
-3) Backend:
+### Backend
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows: .venv\Scripts\activate    |  Linux/macOS: source .venv/bin/activate
+# Windows: .venv\Scripts\activate | Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
+pip install pgserver                     # chỉ cần nếu dùng Postgres nhúng
+python -m spacy download en_core_web_sm  # tách câu (thiếu vẫn chạy: fallback regex)
+
+# (a) Postgres nhúng: tự migrate + chạy uvicorn
+python scripts/dev_serve.py              # http://127.0.0.1:8000
+
+# (b) Supabase / (c) Postgres thật: đặt URL trong backend/.env rồi
 alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
 ```
 
-4) Frontend (terminal khác):
+> `scripts/dev_serve.py` tự dùng `SUPABASE_DB_URL`/`DATABASE_URL` nếu đã đặt trong `.env`;
+> chỉ khởi động Postgres nhúng khi không có URL nào.
+
+### Frontend (terminal khác)
 
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev        # http://localhost:5173 (proxy /api -> :8000)
 ```
 
-- Web dev: http://localhost:5173
-- API health: http://localhost:8000/api/health
-- Swagger: http://localhost:8000/docs
+Kiểm tra backend đang dùng DB nào: `curl -s http://localhost:8000/api/health`
+(`db_backend`: `supabase` | `postgres`, `db_reachable`: true/false).
 
-## API hiện có
+## Chạy bằng Docker Compose (tuỳ chọn — máy mạnh)
 
-- `GET /api/health` → `{"status": "ok"}`.
-- `GET /` → thông tin API.
+Chỉ nên dùng khi cần dựng full-stack (db + backend + frontend qua nginx) trên máy nhiều RAM,
+hoặc để deploy. Docker Desktop/WSL2 chiếm thêm ~1.5–2 GB RAM.
 
-Các endpoint auth/documents/learning và luồng upload PDF **chưa có**; chúng thuộc các task A2–A4, B1–B7, C1–C7, D1–D8 (xem `docs/ASSIGNMENT.md` và `docs/CONTRACTS/`).
+```bash
+cp .env.example .env          # đặt JWT_SECRET, GEMINI_API_KEY (tuỳ chọn)
+docker compose up --build     # yêu cầu Docker daemon đang chạy
+```
+
+- Web: http://localhost:8080
+- API: http://localhost:8000/docs
+- DB: PostgreSQL 16 (volume `pgdata`), PDF lưu volume `uploads`.
+- Docker daemon chưa bật? Khởi động Docker Desktop rồi thử lại (`docker info` phải trả về ServerVersion).
 
 ## Kiểm thử & lint
 
 ```bash
-# Backend
-cd backend && pytest && ruff check . && black --check .
+# Backend (cần PostgreSQL; pytest dùng TEST_DATABASE_URL, mặc định port 5433/ra_test)
+# Không có PostgreSQL/Docker sẵn? dùng embedded Postgres (cài `pip install pgserver` vào venv):
+cd backend
+python tests/_run_tests.py      # hoặc: TEST_DATABASE_URL=... pytest
+ruff check . && black --check .
+
+# Migration phải chạy trên PostgreSQL
+alembic upgrade head && alembic downgrade -1 && alembic upgrade head
 
 # Frontend
-cd frontend && npm run lint && npm run build
+cd frontend
+npm run lint && npm test && npm run build
+
+# E2E (Playwright tự khởi động Vite dev server; cần backend ở :8000)
+npx playwright test
+
+# Smoke API end-to-end (cần backend đang chạy; dùng PDF thật, không cần browser)
+cd backend && python scripts/smoke_e2e.py
+```
+
+## Đánh giá độ khó (B8)
+
+```bash
+cd backend
+# Eval chính thức (nhãn LLM-consensus): macro-F1 ~0.6905, gate 0.65
+python scripts/eval_f1.py --labels ../data/labels/labels_consensus_text.csv --split test
+# Tái tạo text cho file nhãn chỉ có paragraph_id:
+python scripts/enrich_consensus_text.py
+python scripts/build_calibration.py --check                             # kiểm artifact
 ```
 
 ## Tài liệu
 
-- `docs/CONTRIBUTING.md` — quy ước nhánh/commit/PR
-- `docs/BOOTSTRAP_TASKS.md` — hợp đồng còn lại (event/content/API) theo hướng sản phẩm
-- `docs/DATA_CONTRACT.md` — hợp đồng schema DB v3 (đích), ràng buộc ACID, quy ước id
-- `docs/CONTRACTS/` — hợp đồng đã chốt: event, content/quiz, API v1, config
-- `docs/DECISIONS.md` — nhật ký quyết định (quota, corpus, privacy, eval...)
-- `docs/schema.md` — ERD (Mermaid) + mô tả từng bảng (schema v3 đích)
-- `docs/schema.dbml` — sơ đồ cho dbdiagram.io (schema v3 đích)
-- `docs/schema.sql` — DDL PostgreSQL của schema v3 (đích; `models.py` hiện vẫn là v1)
-- `docs/ASSIGNMENT.md` — phân công thành viên (workstream A–D) + đặc tả UI
-- `docs/PROJECT_STRUCTURE.md` — cấu trúc file & quyền sở hữu (chốt trước khi code song song)
-- `docs/SHARED_LOCKED.md` — điểm chung đã chốt (quyết định, hợp đồng, ranh giới, nguyên tắc)
-- `docs/EXPERIMENT_LOG_TEMPLATE.md` — mẫu biên bản thí nghiệm
-- `plan/product-web-app.md` — kế hoạch hiện hành (web sản phẩm)
-- `plan/Ke hoach trien khai chi tiet.md` — kế hoạch đồ án cũ (tham chiếu)
-- `data/sources.md` — kho tài liệu nguồn
+- **`docs/DEPLOY.md`** — hướng dẫn deploy (Docker Compose / systemd+nginx, HTTPS, backup, sự cố)
+- `plan/product-web-app.md` — kế hoạch hiện hành + §17 trạng thái triển khai
+- `plan/difficulty-subsystem.md` — sub-plan chấm độ khó
+- `docs/DECISIONS.md`, `docs/DATA_CONTRACT.md`, `docs/CONTRACTS/` — quyết định, schema, hợp đồng
+- `docs/ASSIGNMENT.md` — phân công A–D + đặc tả UI
+
+## Dùng Supabase thay cho Docker Postgres (tuỳ chọn)
+
+Backend tự chọn nguồn DB theo biến `SUPABASE_DB_URL`:
+- **Để trống** → dùng `DATABASE_URL` (Postgres của `docker-compose`) như bình thường.
+- **Có giá trị** → ghi đè sang Supabase (tự chuẩn hoá URL + bật SSL).
+
+```bash
+# .env (gốc repo)
+SUPABASE_DB_URL=postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true
+```
+
+Áp schema và chạy:
+```bash
+cd backend && alembic upgrade head
+# hoặc: docker compose up -d backend frontend --build
+curl -s http://localhost:8000/api/health   # db_backend: supabase | docker
+```
+
+Chi tiết (lấy URI, pooler, sự cố): `docs/DEPLOY.md` mục 9.
+
+Nếu **không** đặt Supabase URI, app dùng Docker Postgres và tự kiểm tra lúc khởi động
+(log cảnh báo nếu Docker tắt, nhưng vẫn chạy). Kiểm tra: `docker compose ps`,
+hoặc xem `db_reachable` trong `/api/health`.

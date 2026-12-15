@@ -1,24 +1,56 @@
-import { useEffect, useState } from 'react'
+﻿import type { ReactNode } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
-type Health = { status: string }
+import { useAuth } from './auth/context'
+import Dashboard from './pages/Dashboard'
+import Layout from './pages/Layout'
+import Library from './pages/Library'
+import Login from './pages/Login'
+import Profile from './pages/Profile'
+import Reader from './pages/Reader'
+import Register from './pages/Register'
+import UploadStatus from './pages/UploadStatus'
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth()
+  const location = useLocation()
+  if (loading) {
+    return <p className="page muted">Đang kiểm tra đăng nhập…</p>
+  }
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  }
+  return <>{children}</>
+}
 
 export default function App() {
-  const [status, setStatus] = useState('đang kiểm tra...')
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then((response) => response.json())
-      .then((data: Health) => setStatus(data.status))
-      .catch(() => setStatus('backend chưa chạy'))
-  }, [])
-
   return (
-    <main className="app">
-      <h1>Trợ lý đọc hiểu tài liệu học thuật</h1>
-      <p className="subtitle">Nhóm 15 — Tương tác người – máy</p>
-      <p className="status">
-        Backend: <strong>{status}</strong>
-      </p>
-    </main>
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route
+        element={
+          <RequireAuth>
+            <Layout />
+          </RequireAuth>
+        }
+      >
+        <Route path="/library" element={<Library />} />
+        <Route path="/documents/:id/status" element={<UploadStatus />} />
+        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/profile" element={<Profile />} />
+      </Route>
+      <Route
+        path="/documents/:id/read"
+        element={
+          <RequireAuth>
+            <Reader />
+          </RequireAuth>
+        }
+      />
+      <Route path="/" element={<Navigate to="/library" replace />} />
+      <Route path="*" element={<Navigate to="/library" replace />} />
+    </Routes>
   )
 }
+
