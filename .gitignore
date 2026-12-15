@@ -40,3 +40,5 @@ data/calibration/_onestop_emb.npz
 backend/.pgtest*/
 backend/data/uploads/
 frontend/test-results/
+LOCAL_REVIEW.md
+
