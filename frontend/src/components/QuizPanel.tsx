@@ -10,12 +10,37 @@ type Props = {
   onClose: () => void
 }
 
+function formatCorrectAnswer(value: unknown): string {
+  if (value === true || value === 'true') return 'Đúng'
+  if (value === false || value === 'false') return 'Sai'
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([k, v]) => `${k} → ${String(v)}`)
+      .join('; ')
+  }
+  return String(value ?? '')
+}
+
+function answerFromExisting(existing: Quiz): QuizAnswer | null {
+  if (existing.is_correct === null) return null
+  const nextRound = !existing.is_correct && existing.round_no === 1 ? 2 : null
+  return {
+    quiz_id: existing.id,
+    is_correct: existing.is_correct,
+    correct_answer: existing.answer,
+    source_sentence: existing.source_sentence,
+    next_round: nextRound,
+    done: nextRound === null,
+  }
+}
+
 export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
   const [quiz, setQuiz] = useState<Quiz | null>(null)
   const [answer, setAnswer] = useState<string>('')
   const [matching, setMatching] = useState<Record<string, string>>({})
   const [result, setResult] = useState<QuizAnswer | null>(null)
   const [loading, setLoading] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function loadRound(roundNo: number) {
@@ -30,7 +55,24 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
       )
       setQuiz(created)
     } catch (err) {
-      setError((err as { detail?: string }).detail || 'Không tạo được câu hỏi')
+      const apiErr = err as { status?: number; detail?: string }
+      if (apiErr.status === 409) {
+        try {
+          const existingList = await learningApi.listQuizzes(sessionId, paragraphId)
+          const picked =
+            existingList.find((q) => q.round_no === roundNo) ??
+            existingList[existingList.length - 1] ??
+            null
+          if (picked) {
+            setQuiz(picked)
+            setResult(answerFromExisting(picked))
+            return
+          }
+        } catch {
+          // fall through to show original error
+        }
+      }
+      setError(apiErr.detail || 'Không tạo được câu hỏi')
     } finally {
       setLoading(false)
     }
@@ -41,16 +83,39 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, paragraphId])
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const canSubmit = (() => {
+    if (!quiz || result || submitting) return false
+    if (quiz.question_type === 'fill_blank') return answer.trim().length > 0
+    if (quiz.question_type === 'true_false') return answer === 'true' || answer === 'false'
+    if (quiz.question_type === 'matching' && quiz.options) {
+      const left = (quiz.options as { left?: string[] }).left ?? []
+      return left.length > 0 && left.every((k) => Boolean(matching[k]))
+    }
+    return false
+  })()
+
   async function submit() {
-    if (!quiz) return
-    let payload: unknown = answer
+    if (!quiz || !canSubmit) return
+    let payload: unknown = answer.trim()
     if (quiz.question_type === 'matching') payload = matching
     if (quiz.question_type === 'true_false') payload = answer === 'true'
+    setSubmitting(true)
+    setError(null)
     try {
       const res = await learningApi.answerQuiz(quiz.id, payload)
       setResult(res)
     } catch (err) {
       setError((err as { detail?: string }).detail || 'Nộp đáp án thất bại')
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -73,10 +138,11 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
             {quiz.question_type === 'fill_blank' && (
               <input
                 value={answer}
+                disabled={Boolean(result) || submitting}
                 onChange={(e) => setAnswer(e.target.value)}
                 onKeyDown={(e) => {
                   // Enter submits, like the "Nộp" button; ignored once answered.
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && !result) {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && canSubmit) {
                     e.preventDefault()
                     void submit()
                   }
@@ -92,6 +158,8 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
                 {['true', 'false'].map((choice) => (
                   <button
                     key={choice}
+                    type="button"
+                    disabled={Boolean(result) || submitting}
                     className={`quiz-option${answer === choice ? ' selected' : ''}`}
                     onClick={() => setAnswer(choice)}
                   >
@@ -107,6 +175,7 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
                   <div key={left} style={{ marginBottom: 8 }}>
                     <label>{left}</label>
                     <select
+                      disabled={Boolean(result) || submitting}
                       value={matching[left] || ''}
                       onChange={(e) => setMatching((prev) => ({ ...prev, [left]: e.target.value }))}
                     >
@@ -122,17 +191,28 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
               </div>
             )}
 
-            {!result && <button className="btn primary" onClick={submit}>Nộp</button>}
+            {!result && (
+              <button className="btn primary" disabled={!canSubmit} onClick={submit}>
+                {submitting ? 'Đang nộp…' : 'Nộp'}
+              </button>
+            )}
           </>
         )}
 
         {result && (
-          <div>
+          <div className="stack">
             {result.is_correct ? (
-              <p style={{ color: '#1b5e34' }}>Chính xác!</p>
+              <p style={{ color: '#1b5e34', fontWeight: 600 }}>Chính xác!</p>
             ) : (
               <div>
-                <p className="error-text">Chưa đúng.</p>
+                <p className="error-text" style={{ fontWeight: 600 }}>
+                  Chưa đúng.
+                </p>
+                {result.done && result.correct_answer !== undefined && result.correct_answer !== null && (
+                  <p style={{ fontSize: '0.9rem' }}>
+                    Đáp án đúng: <strong>{formatCorrectAnswer(result.correct_answer)}</strong>
+                  </p>
+                )}
                 {result.source_sentence && (
                   <p className="muted" style={{ fontSize: '0.9rem' }}>
                     Câu nguồn: <em>{result.source_sentence}</em>
@@ -146,7 +226,14 @@ export default function QuizPanel({ sessionId, paragraphId, onClose }: Props) {
                 Thử vòng 2 (đổi dạng câu hỏi)
               </button>
             )}
-            {result.done && <p className="muted">Đã hoàn tất 2 vòng cho đoạn này.</p>}
+            {result.done && (
+              <>
+                <p className="muted">Đã hoàn tất 2 vòng cho đoạn này.</p>
+                <button className="btn" onClick={onClose}>
+                  Đóng &amp; tiếp tục đọc
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>

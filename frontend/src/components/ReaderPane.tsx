@@ -7,10 +7,37 @@ type Props = {
   fontSize: number
   activeParagraphId: string | null
   highlightedParagraphId: string | null
+  highlightedQuote?: string | null
+  scrollRef?: (element: HTMLDivElement | null) => void
   onParagraphRef: (id: string, element: HTMLElement | null, wordCount: number) => void
   onParagraphClick: (paragraph: Paragraph) => void
   onOpenQuiz?: () => void
   quizTargetOrdinal?: number
+}
+
+function renderWithHighlight(text: string, quote: string | null | undefined) {
+  if (!quote) return text
+  const idx = text.indexOf(quote)
+  if (idx !== -1) {
+    return (
+      <>
+        {text.slice(0, idx)}
+        <mark>{text.slice(idx, idx + quote.length)}</mark>
+        {text.slice(idx + quote.length)}
+      </>
+    )
+  }
+  const normalizedQuote = quote.replace(/\s+/g, ' ').trim()
+  const escaped = normalizedQuote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')
+  const match = new RegExp(escaped, 'i').exec(text)
+  if (!match) return text
+  return (
+    <>
+      {text.slice(0, match.index)}
+      <mark>{match[0]}</mark>
+      {text.slice(match.index + match[0].length)}
+    </>
+  )
 }
 
 const LEVEL_LABEL: Record<string, string> = {
@@ -24,6 +51,8 @@ export default function ReaderPane({
   fontSize,
   activeParagraphId,
   highlightedParagraphId,
+  highlightedQuote,
+  scrollRef,
   onParagraphRef,
   onParagraphClick,
   onOpenQuiz,
@@ -47,7 +76,7 @@ export default function ReaderPane({
   }, [])
 
   return (
-    <div className="reader-pane">
+    <div className="reader-pane" ref={scrollRef}>
       {paragraphs.length === 0 && <p className="muted">Tài liệu chưa có đoạn nào.</p>}
       {paragraphs.map((paragraph) => {
         const level = paragraph.intrinsic_level || ''
@@ -76,7 +105,11 @@ export default function ReaderPane({
               {!paragraph.is_prose && <span className="badge">không phải văn xuôi</span>}
               {activeParagraphId === paragraph.id && <span className="muted">· đang xem</span>}
             </div>
-            <p style={{ fontSize }}>{paragraph.text}</p>
+            <p style={{ fontSize }}>
+              {highlightedParagraphId === paragraph.id
+                ? renderWithHighlight(paragraph.text, highlightedQuote)
+                : paragraph.text}
+            </p>
           </article>
         )
       })}

@@ -8,6 +8,7 @@ type Props = {
   sessionId: string
   paragraphId: string
   onClose: () => void
+  onOpenQuiz?: () => void
   onCitationClick: (quote: string) => void
 }
 
@@ -24,7 +25,13 @@ const STEP_LABEL: Record<Step, string> = {
  * lookup. Each panel loads exactly one content type and asks the backend to
  * materialise it (counting the lookup on the dashboard).
  */
-export default function SupportPanel({ sessionId, paragraphId, onClose, onCitationClick }: Props) {
+export default function SupportPanel({
+  sessionId,
+  paragraphId,
+  onClose,
+  onOpenQuiz,
+  onCitationClick,
+}: Props) {
   const [step, setStep] = useState<Step>('summary')
   const [content, setContent] = useState<Content | null>(null)
   const [loading, setLoading] = useState(true)
@@ -62,6 +69,14 @@ export default function SupportPanel({ sessionId, paragraphId, onClose, onCitati
       active = false
     }
   }, [sessionId, paragraphId, step])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
 
   async function feedback(value: 'helpful' | 'not_helpful') {
     if (!suggestionId) return
@@ -151,6 +166,13 @@ export default function SupportPanel({ sessionId, paragraphId, onClose, onCitati
             Chưa rõ
           </button>
         </div>
+        {onOpenQuiz && (
+          <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+            <button className="btn primary" style={{ width: '100%' }} onClick={onOpenQuiz}>
+              Làm bài kiểm tra (Quiz) cho đoạn này
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   )

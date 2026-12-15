@@ -368,6 +368,42 @@ def suggestion_feedback(
 # ---------------- quizzes ----------------
 
 
+@router.get("/quizzes", response_model=list[QuizOut])
+def list_quizzes(
+    session_id: UUID,
+    paragraph_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[QuizOut]:
+    from app.models import Quiz
+
+    session = db.get(ReadingSession, session_id)
+    if session is None or session.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phiên đọc"
+        )
+    rows = db.scalars(
+        select(Quiz)
+        .where(Quiz.session_id == session.id, Quiz.paragraph_id == paragraph_id)
+        .order_by(Quiz.round_no)
+    ).all()
+    return [
+        QuizOut(
+            id=q.id,
+            session_id=q.session_id,
+            paragraph_id=q.paragraph_id,
+            round_no=q.round_no,
+            question_type=q.question_type,
+            question=q.question,
+            options=q.options,
+            source_sentence=q.source_sentence,
+            is_correct=q.is_correct,
+            answer=quiz_service.decode_answer(q.answer) if q.is_correct is not None else None,
+        )
+        for q in rows
+    ]
+
+
 @router.post("/quizzes", response_model=QuizOut, status_code=status.HTTP_201_CREATED)
 def create_quiz(
     payload: QuizCreateIn,
