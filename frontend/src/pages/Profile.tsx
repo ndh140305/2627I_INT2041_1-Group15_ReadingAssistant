@@ -105,7 +105,9 @@ export default function Profile() {
         {sessions.map((s) => (
           <div className="list-row" key={s.id}>
             <div className="grow">
-              <div className="title">Phiên {s.session_no}</div>
+              <div className="title">
+                Phiên {s.session_no} · {s.document_title ?? 'Không rõ tài liệu'}
+              </div>
               <div className="muted" style={{ fontSize: '0.85rem' }}>
                 {new Date(s.started_at).toLocaleString('vi-VN')}
               </div>

@@ -52,6 +52,8 @@ export default function Dashboard() {
     }
   }, [selected])
 
+  const selectedSession = sessions.find((s) => s.id === selected) ?? null
+
   return (
     <main className="page">
       <h1>Dashboard</h1>
@@ -67,11 +69,26 @@ export default function Dashboard() {
           >
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
-                Phiên {s.session_no} · {new Date(s.started_at).toLocaleString('vi-VN')} ·{' '}
+                {s.document_title ?? 'Không rõ tài liệu'} — Phiên {s.session_no} ·{' '}
+                {new Date(s.started_at).toLocaleString('vi-VN')} ·{' '}
                 {s.adaptive_enabled ? 'Adaptive' : 'Thường'}
               </option>
             ))}
           </select>
+        </div>
+      )}
+
+      {selectedSession && (
+        <div className="card">
+          <div className="muted">Tài liệu đang xem thống kê</div>
+          <div className="title">{selectedSession.document_title ?? 'Không rõ tài liệu'}</div>
+          <div className="muted" style={{ fontSize: '0.85rem' }}>
+            Phiên {selectedSession.session_no} ·{' '}
+            {new Date(selectedSession.started_at).toLocaleString('vi-VN')} ·{' '}
+            {selectedSession.adaptive_enabled ? 'Adaptive' : 'Thường'} · ngưỡng ban đầu{' '}
+            {selectedSession.initial_threshold} ·{' '}
+            <Link to={`/documents/${selectedSession.document_id}/read`}>Mở tài liệu</Link>
+          </div>
         </div>
       )}
 

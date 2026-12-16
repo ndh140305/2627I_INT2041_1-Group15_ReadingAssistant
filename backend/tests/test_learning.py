@@ -30,6 +30,28 @@ def _open_session(client, token: str, document_id: str) -> str:
     return response.json()["id"]
 
 
+def test_sessions_expose_document_title(client) -> None:
+    """Dashboard/Profile need to show which document a session belongs to."""
+    token = register(client, "sesstitle@example.com")["access_token"]
+    document_id, _ = _ready_document(client, token)
+    session_id = _open_session(client, token, document_id)
+
+    created = client.post(
+        "/api/sessions",
+        headers=auth_headers(token),
+        json={"document_id": document_id, "adaptive_enabled": False},
+    ).json()
+    assert created["document_title"] == "Reading"
+
+    listed = client.get("/api/sessions", headers=auth_headers(token)).json()
+    by_id = {row["id"]: row for row in listed}
+    assert by_id[session_id]["document_title"] == "Reading"
+    assert by_id[session_id]["document_id"] == document_id
+
+    single = client.get(f"/api/sessions/{session_id}", headers=auth_headers(token)).json()
+    assert single["document_title"] == "Reading"
+
+
 def test_sessions_get_increasing_numbers(client) -> None:
     """FIX-22: session_no increments and is unique per (user, document)."""
     token = register(client, "sessno@example.com")["access_token"]

@@ -19,6 +19,7 @@ class SessionOut(BaseModel):
 
     id: UUID
     document_id: UUID
+    document_title: str | None = None
     session_no: int
     adaptive_enabled: bool
     initial_threshold: int

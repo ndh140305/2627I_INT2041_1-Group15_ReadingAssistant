@@ -3,6 +3,7 @@ import { apiRequest } from './client'
 export type ReadingSession = {
   id: string
   document_id: string
+  document_title: string | null
   session_no: number
   adaptive_enabled: boolean
   initial_threshold: number

@@ -133,7 +133,7 @@ def create_session(
         )
         db.add(session)
         db.flush()
-    return SessionOut.model_validate(session)
+    return _session_out(session, document.title)
 
 
 @router.get("/sessions", response_model=list[SessionOut])
@@ -142,18 +142,23 @@ def list_sessions(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[SessionOut]:
-    rows = db.scalars(
-        select(ReadingSession)
+    rows = db.execute(
+        select(ReadingSession, Document.title)
+        .join(Document, Document.id == ReadingSession.document_id)
         .where(ReadingSession.user_id == user.id)
         .order_by(ReadingSession.started_at.desc())
         .limit(max(1, min(100, limit)))
     ).all()
-    return [SessionOut.model_validate(s) for s in rows]
+    return [_session_out(session, title) for session, title in rows]
 
 
 @router.get("/sessions/{session_id}", response_model=SessionOut)
 def get_session(session: ReadingSession = Depends(get_owned_session)) -> SessionOut:
-    return SessionOut.model_validate(session)
+    return _session_out(session, session.document.title if session.document else None)
+
+
+def _session_out(session: ReadingSession, document_title: str | None) -> SessionOut:
+    return SessionOut.model_validate(session).model_copy(update={"document_title": document_title})
 
 
 @router.post("/sessions/{session_id}/events", response_model=EventBatchOut)
