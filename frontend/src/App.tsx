@@ -9,6 +9,7 @@ import Login from './pages/Login'
 import Profile from './pages/Profile'
 import Reader from './pages/Reader'
 import Register from './pages/Register'
+import SessionDetail from './pages/SessionDetail'
 import UploadStatus from './pages/UploadStatus'
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="/library" element={<Library />} />
         <Route path="/documents/:id/status" element={<UploadStatus />} />
         <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/sessions/:id" element={<SessionDetail />} />
         <Route path="/profile" element={<Profile />} />
       </Route>
       <Route

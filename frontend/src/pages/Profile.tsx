@@ -1,4 +1,5 @@
 ﻿import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 
 import * as authApi from '../api/auth'
 import type { Profile as ProfileType } from '../api/auth'
@@ -103,7 +104,12 @@ export default function Profile() {
         <h2>Lịch sử phiên</h2>
         {sessions.length === 0 && <p className="muted">Chưa có phiên nào.</p>}
         {sessions.map((s) => (
-          <div className="list-row" key={s.id}>
+          <Link
+            className="list-row"
+            key={s.id}
+            to={`/sessions/${s.id}`}
+            style={{ textDecoration: 'none', color: 'inherit' }}
+          >
             <div className="grow">
               <div className="title">
                 Phiên {s.session_no} · {s.document_title ?? 'Không rõ tài liệu'}
@@ -113,7 +119,8 @@ export default function Profile() {
               </div>
             </div>
             <span className="badge">{s.adaptive_enabled ? 'Adaptive' : 'Thường'}</span>
-          </div>
+            <span className="btn">Chi tiết →</span>
+          </Link>
         ))}
       </div>
     </main>

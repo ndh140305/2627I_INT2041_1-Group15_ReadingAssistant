@@ -17,8 +17,8 @@ from app.models import (
 READ_VISIBILITY_THRESHOLD = 0.5
 
 
-def _paragraphs_read(db: Session, session: ReadingSession) -> int:
-    # Only prose counts: headings, author lines and captions are not "read" (C7).
+def _read_paragraph_ids(db: Session, session: ReadingSession) -> set:
+    """IDs of prose paragraphs that were substantially on screen in this session."""
     rows = db.execute(
         select(Event.paragraph_id, Event.value)
         .join(Paragraph, Paragraph.id == Event.paragraph_id)
@@ -33,7 +33,12 @@ def _paragraphs_read(db: Session, session: ReadingSession) -> int:
         ratio = (value or {}).get("ratio")
         if isinstance(ratio, (int, float)) and ratio >= READ_VISIBILITY_THRESHOLD:
             read.add(paragraph_id)
-    return len(read)
+    return read
+
+
+def _paragraphs_read(db: Session, session: ReadingSession) -> int:
+    # Only prose counts: headings, author lines and captions are not "read" (C7).
+    return len(_read_paragraph_ids(db, session))
 
 
 def _final_round_quiz(db: Session, session: ReadingSession) -> list[Quiz]:
@@ -90,3 +95,68 @@ def session_dashboard(db: Session, session: ReadingSession) -> dict:
         "empty": empty,
         "total_paragraphs": total_paragraphs,
     }
+
+
+def session_detail(db: Session, session: ReadingSession) -> dict:
+    """Dashboard metrics plus the concrete items behind them (for the history view)."""
+    counts = session_dashboard(db, session)
+
+    read_ids = _read_paragraph_ids(db, session)
+    paragraphs = []
+    if read_ids:
+        rows = db.scalars(
+            select(Paragraph).where(Paragraph.id.in_(read_ids)).order_by(Paragraph.ordinal)
+        ).all()
+        paragraphs = [
+            {
+                "id": p.id,
+                "ordinal": p.ordinal,
+                "page_no": p.page_no,
+                "intrinsic_level": p.intrinsic_level.value if p.intrinsic_level else None,
+                "intrinsic_score": p.intrinsic_score,
+                "text_snippet": (p.text or "")[:200],
+            }
+            for p in rows
+        ]
+
+    quiz_rows = db.execute(
+        select(Quiz, Paragraph.ordinal)
+        .join(Paragraph, Paragraph.id == Quiz.paragraph_id)
+        .where(Quiz.session_id == session.id)
+        .order_by(Quiz.round_no, Quiz.created_at)
+    ).all()
+    quizzes = [
+        {
+            "id": q.id,
+            "paragraph_id": q.paragraph_id,
+            "paragraph_ordinal": ordinal,
+            "round_no": q.round_no,
+            "question_type": q.question_type.value,
+            "question": q.question,
+            "source_sentence": q.source_sentence,
+            "is_correct": q.is_correct,
+            "partial_score": q.partial_score,
+        }
+        for q, ordinal in quiz_rows
+    ]
+
+    term_rows = db.execute(
+        select(Suggestion, Paragraph.ordinal)
+        .join(Paragraph, Paragraph.id == Suggestion.paragraph_id)
+        .where(
+            Suggestion.session_id == session.id,
+            Suggestion.type == SuggestionType.term,
+        )
+        .order_by(Suggestion.created_at)
+    ).all()
+    terms = [
+        {
+            "paragraph_id": s.paragraph_id,
+            "paragraph_ordinal": ordinal,
+            "content": s.content,
+            "created_at": s.created_at,
+        }
+        for s, ordinal in term_rows
+    ]
+
+    return {**counts, "paragraphs": paragraphs, "quizzes": quizzes, "terms": terms}

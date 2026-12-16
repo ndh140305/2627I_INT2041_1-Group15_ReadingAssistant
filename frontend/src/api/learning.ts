@@ -58,6 +58,49 @@ export function listSessions(limit = 20) {
   return apiRequest<ReadingSession[]>(`/api/sessions?limit=${limit}`)
 }
 
+export type SessionParagraph = {
+  id: string
+  ordinal: number
+  page_no: number
+  intrinsic_level: string | null
+  intrinsic_score: number | null
+  text_snippet: string
+}
+
+export type SessionQuiz = {
+  id: string
+  paragraph_id: string
+  paragraph_ordinal: number
+  round_no: number
+  question_type: string
+  question: string
+  source_sentence: string | null
+  is_correct: boolean | null
+  partial_score: number | null
+}
+
+export type SessionTerm = {
+  paragraph_id: string
+  paragraph_ordinal: number
+  content: string
+  created_at: string
+}
+
+export type SessionDetail = ReadingSession & {
+  paragraphs_read: number
+  total_paragraphs: number
+  quiz_accuracy: number | null
+  terms_looked_up: number
+  paragraphs_not_mastered: number
+  paragraphs: SessionParagraph[]
+  quizzes: SessionQuiz[]
+  terms: SessionTerm[]
+}
+
+export function getSessionDetail(sessionId: string) {
+  return apiRequest<SessionDetail>(`/api/sessions/${sessionId}/detail`)
+}
+
 export type EventPayload = {
   type: string
   paragraph_id: string | null

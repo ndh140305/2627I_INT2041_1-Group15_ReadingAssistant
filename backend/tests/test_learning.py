@@ -52,6 +52,47 @@ def test_sessions_expose_document_title(client) -> None:
     assert single["document_title"] == "Reading"
 
 
+def test_session_detail_lists_what_happened(client) -> None:
+    """History view: session metadata + paragraphs read + quizzes + terms."""
+    token = register(client, "sessdetail@example.com")["access_token"]
+    document_id, paragraphs = _ready_document(client, token)
+    session_id = _open_session(client, token, document_id)
+    prose = next((p for p in paragraphs if p["is_prose"]), paragraphs[0])
+
+    response = client.post(
+        f"/api/sessions/{session_id}/events",
+        headers=auth_headers(token),
+        json={
+            "events": [
+                {
+                    "type": "visibility",
+                    "paragraph_id": prose["id"],
+                    "value": {"visible": True, "ratio": 0.8},
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    detail = client.get(f"/api/sessions/{session_id}/detail", headers=auth_headers(token)).json()
+    assert detail["document_title"] == "Reading"
+    assert detail["session_no"] == 1
+    assert detail["paragraphs_read"] == 1
+    assert [p["id"] for p in detail["paragraphs"]] == [prose["id"]]
+    assert detail["paragraphs"][0]["ordinal"] == prose["ordinal"]
+    assert detail["quizzes"] == []
+    assert detail["terms"] == []
+
+
+def test_session_detail_hidden_from_other_user(client) -> None:
+    token_a = register(client, "detaila@example.com")["access_token"]
+    token_b = register(client, "detailb@example.com")["access_token"]
+    document_id, _ = _ready_document(client, token_a)
+    session_id = _open_session(client, token_a, document_id)
+    response = client.get(f"/api/sessions/{session_id}/detail", headers=auth_headers(token_b))
+    assert response.status_code == 404
+
+
 def test_sessions_get_increasing_numbers(client) -> None:
     """FIX-22: session_no increments and is unique per (user, document)."""
     token = register(client, "sessno@example.com")["access_token"]

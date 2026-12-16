@@ -87,6 +87,7 @@ export default function Dashboard() {
             {new Date(selectedSession.started_at).toLocaleString('vi-VN')} ·{' '}
             {selectedSession.adaptive_enabled ? 'Adaptive' : 'Thường'} · ngưỡng ban đầu{' '}
             {selectedSession.initial_threshold} ·{' '}
+            <Link to={`/sessions/${selectedSession.id}`}>Chi tiết phiên</Link> ·{' '}
             <Link to={`/documents/${selectedSession.document_id}/read`}>Mở tài liệu</Link>
           </div>
         </div>

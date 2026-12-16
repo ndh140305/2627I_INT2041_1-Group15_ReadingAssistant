@@ -240,3 +240,50 @@ class DashboardOut(BaseModel):
     paragraphs_not_mastered: int
     empty: bool
     total_paragraphs: int
+
+
+class SessionParagraphOut(BaseModel):
+    id: UUID
+    ordinal: int
+    page_no: int
+    intrinsic_level: str | None = None
+    intrinsic_score: float | None = None
+    text_snippet: str
+
+
+class SessionQuizOut(BaseModel):
+    id: UUID
+    paragraph_id: UUID
+    paragraph_ordinal: int
+    round_no: int
+    question_type: str
+    question: str
+    source_sentence: str | None = None
+    is_correct: bool | None = None
+    partial_score: float | None = None
+
+
+class SessionTermOut(BaseModel):
+    paragraph_id: UUID
+    paragraph_ordinal: int
+    content: str
+    created_at: datetime
+
+
+class SessionDetailOut(BaseModel):
+    id: UUID
+    document_id: UUID
+    document_title: str | None = None
+    session_no: int
+    adaptive_enabled: bool
+    initial_threshold: int
+    started_at: datetime
+    ended_at: datetime | None = None
+    paragraphs_read: int
+    total_paragraphs: int
+    quiz_accuracy: float | None = None
+    terms_looked_up: int
+    paragraphs_not_mastered: int
+    paragraphs: list[SessionParagraphOut] = Field(default_factory=list)
+    quizzes: list[SessionQuizOut] = Field(default_factory=list)
+    terms: list[SessionTermOut] = Field(default_factory=list)

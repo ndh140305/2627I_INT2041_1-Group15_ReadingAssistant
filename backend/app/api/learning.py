@@ -35,12 +35,13 @@ from app.schemas.learning import (
     QuizOut,
     SentenceOut,
     SessionCreateIn,
+    SessionDetailOut,
     SessionOut,
     SuggestionCreateIn,
     SuggestionOut,
 )
 from app.services import quiz as quiz_service
-from app.services.dashboard import session_dashboard
+from app.services.dashboard import session_dashboard, session_detail
 from app.services.generate import generate_content
 
 router = APIRouter(tags=["learning"])
@@ -488,3 +489,23 @@ def dashboard(
     db: Session = Depends(get_db),
 ) -> DashboardOut:
     return DashboardOut(**session_dashboard(db, session))
+
+
+@router.get("/sessions/{session_id}/detail", response_model=SessionDetailOut)
+def session_detail_view(
+    session: ReadingSession = Depends(get_owned_session),
+    db: Session = Depends(get_db),
+) -> SessionDetailOut:
+    base = _session_out(session, session.document.title if session.document else None)
+    detail = session_detail(db, session)
+    return SessionDetailOut(
+        **base.model_dump(),
+        paragraphs_read=detail["paragraphs_read"],
+        total_paragraphs=detail["total_paragraphs"],
+        quiz_accuracy=detail["quiz_accuracy"],
+        terms_looked_up=detail["terms_looked_up"],
+        paragraphs_not_mastered=detail["paragraphs_not_mastered"],
+        paragraphs=detail["paragraphs"],
+        quizzes=detail["quizzes"],
+        terms=detail["terms"],
+    )
