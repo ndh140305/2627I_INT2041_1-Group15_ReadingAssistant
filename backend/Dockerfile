@@ -11,7 +11,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# Install CPU-only torch first: the default Linux wheel pulls multi-GB CUDA
+# packages that this image never uses.
+RUN pip install --upgrade pip \
+    && pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 \
+    && pip install -r requirements.txt
 
 # spaCy English model for sentence segmentation (plan §12: URL wheel, not in requirements).
 RUN python -m spacy download en_core_web_sm
